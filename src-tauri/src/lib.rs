@@ -917,6 +917,12 @@ fn dummy() -> Value { json!({ "ok": true }) }
 pub fn run() {
     let exe_path = std::env::current_exe().unwrap_or_default();
     let exe_dir = exe_path.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
+    #[cfg(target_os = "macos")]
+    let data_path = std::env::var("HOME")
+        .map(|h| PathBuf::from(h).join("Library/Application Support/TDLVV Lite"))
+        .unwrap_or_else(|_| exe_dir.join("data"))
+        .join("tdlvv-lite-state.json");
+    #[cfg(not(target_os = "macos"))]
     let data_path = exe_dir.join("tdlvv-lite-state.json");
     let board = load_board(&data_path);
     let prefs = load_prefs(&data_path);

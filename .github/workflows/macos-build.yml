@@ -1,0 +1,60 @@
+name: Build macOS universal
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install frontend tooling
+        run: npm install
+
+      - name: Build arm64 app
+        run: npm run tauri build -- --target aarch64-apple-darwin --bundles app
+
+      - name: Build x64 app
+        run: npm run tauri build -- --target x86_64-apple-darwin --bundles app
+
+      - name: Combine into universal app and zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARM_APP=$(find src-tauri/target/aarch64-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' -print -quit)
+          X64_APP=$(find src-tauri/target/x86_64-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' -print -quit)
+          echo "ARM_APP=$ARM_APP"
+          echo "X64_APP=$X64_APP"
+          test -n "$ARM_APP" && test -n "$X64_APP"
+          APP_NAME=$(basename "$ARM_APP")
+          rm -rf universal
+          mkdir -p universal
+          cp -R "$ARM_APP" "universal/$APP_NAME"
+          ARM_BIN=$(find "$ARM_APP/Contents/MacOS" -type f -print | while IFS= read -r f; do test -x "$f" && echo "$f"; done | head -n 1)
+          X64_BIN=$(find "$X64_APP/Contents/MacOS" -type f -print | while IFS= read -r f; do test -x "$f" && echo "$f"; done | head -n 1)
+          echo "ARM_BIN=$ARM_BIN"
+          echo "X64_BIN=$X64_BIN"
+          test -n "$ARM_BIN" && test -n "$X64_BIN"
+          UBIN="universal/$APP_NAME/Contents/MacOS/$(basename "$ARM_BIN")"
+          lipo -create "$ARM_BIN" "$X64_BIN" -output "$UBIN"
+          chmod +x "$UBIN"
+          lipo -info "$UBIN"
+          codesign --force --deep --sign - "universal/$APP_NAME" || true
+          ditto -c -k --keepParent "universal/$APP_NAME" "TDLVV-Lite-Tauri-v0.1.0-mac-universal.zip"
+          ls -lh "TDLVV-Lite-Tauri-v0.1.0-mac-universal.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tdlvv-lite-mac-universal
+          path: TDLVV-Lite-Tauri-v0.1.0-mac-universal.zip
+          if-no-files-found: error

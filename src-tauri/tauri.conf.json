@@ -30,6 +30,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/icon.ico"]
+    "icon": ["icons/icon.ico", "icons/icon.icns"],
+    "macOS": { "minimumSystemVersion": "11.0" }
   }
 }
