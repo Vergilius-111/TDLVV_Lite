@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>TDLVV 极简版</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app theme-light" id="app" data-theme="light">
+    <header class="bar">
+      <div class="ctrls">
+        <button class="ico miniNowBtn" id="btnMiniNow" title="马上收成迷你条" aria-label="马上收成迷你条">
+          <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 15h16" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"/>
+            <path d="M8 10l4-4 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".75"/>
+          </svg>
+        </button>
+        <button class="ico pinBtn" id="btnPin" title="固定在桌面最上层">📌</button>
+        <button class="ico" id="btnSettings" title="个人设置">⚙</button>
+        <button class="ico close" id="btnClose" title="关闭">✕</button>
+      </div>
+    </header>
+
+    <main class="tasks" id="tasks"></main>
+
+    <button class="doneBar" id="doneBar">
+      <span class="checkIco">✓</span>
+      <span>已完成</span>
+      <span class="count" id="doneCount">0</span>
+      <span class="doneArrow">›</span>
+    </button>
+
+    <footer class="addBar" id="addBar">
+      <div class="composerTop">
+        <span class="targetLabel" id="targetChip" title="任务发布到">发布到：我的任务</span>
+        <button class="chipBtn" id="dueBtn" title="设置截止时间与提醒">🕒 截止 / 提醒</button>
+        <span class="chipBtn fileChip hidden" id="fileChip" title="本次发布附带的文件"></span>
+      </div>
+      <div class="linkEditor hidden" id="linkEditor">
+        <div class="linkEditorHead">
+          <span id="linkEditorTitle">网页链接</span>
+          <button class="linkEditorClose" id="linkEditorClose" title="关闭">✕</button>
+        </div>
+        <div class="linkEditorRow">
+          <input id="linkInput" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="https://example.com">
+          <button class="linkMini" id="linkClear" title="清除链接">清除</button>
+          <button class="linkMini save" id="linkSave" title="保存链接">保存</button>
+        </div>
+        <div class="linkEditorHint" id="linkEditorHint">发布后点任务上的地球图标打开</div>
+      </div>
+      <div class="composerRow">
+        <textarea id="newTask" rows="1" autocomplete="off" placeholder="写一条待办，回车发布"></textarea>
+      </div>
+      <div class="composerFooter">
+        <div class="composerTools">
+          <button class="addTaskBtn" id="btnAddTask" title="新增任务（Enter 发布，Shift+Enter / Ctrl+Enter 换行）" aria-label="新增任务">＋</button>
+          <button class="linkBtn" id="linkUrlBtn" title="添加网页链接" aria-label="添加网页链接"><span class="linkIco">🌐</span></button>
+          <button class="linkBtn" id="linkPathBtn" title="添加任务文件（可粘贴/拖动/选择）" aria-label="添加任务文件"><span class="linkIco">💻</span></button>
+        </div>
+      </div>
+    </footer>
+
+    <!-- 已完成 -->
+    <div class="overlay hidden" id="donePanel">
+      <div class="card doneCard">
+        <button class="cardClose" id="doneClose">✕</button>
+        <h2>已完成 <span class="count" id="doneTotal">0</span></h2>
+        <div class="searchWrap">
+          <span class="searchIco">⌕</span>
+          <input id="doneSearch" placeholder="搜任务内容" autocomplete="off" />
+          <button class="clearSearch hidden" id="clearSearch">✕</button>
+        </div>
+        <div class="doneAll" id="doneAll"></div>
+        <p class="tips">按完成时间倒序；双击一条可恢复成未完成。</p>
+      </div>
+    </div>
+
+    <!-- 任务文件 -->
+    <div class="overlay hidden" id="attachPanel">
+      <div class="card attachCard">
+        <button class="cardClose" id="attachClose">✕</button>
+        <h2 id="attachTitle">任务文件</h2>
+        <p class="sub" id="attachSub">把文件拖进来，或点击选择</p>
+        <div class="attachDrop" id="attachDrop">
+          <span class="attachIcon">💻</span>
+          <b>拖文件到这里</b>
+          <span class="muted">或点击选择文件（可多选）</span>
+          <input type="file" id="attachInput" class="fileInputOverlay" multiple />
+        </div>
+        <div class="attachInfo" id="attachInfo"></div>
+        <div class="rowBtns">
+          <button class="ghost hidden" id="attachPick">换一个文件</button>
+          <button class="ghost" id="attachCancel">取消</button>
+          <button class="primary" id="attachSave">保存文件</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 任务编辑 -->
+    <div class="overlay hidden" id="taskEditPanel">
+      <div class="card editCard" id="taskEditCard">
+        <button class="cardClose" id="taskEditClose">✕</button>
+        <h2 id="taskEditTitle">编辑任务</h2>
+      <textarea id="taskEditText" rows="4" maxlength="2000" autocomplete="off"></textarea>
+      <button class="ghost editDueBtn" id="taskEditDueBtn" type="button">⏰ 截止 / 提醒：未设置</button>
+      <div class="taskEditLinkBlock" id="taskEditLinkBlock">
+          <div class="linkEditorRow">
+            <input id="taskEditLinkInput" maxlength="1000" autocomplete="off" placeholder="https:// 或本地文件路径">
+            <button class="linkMini" id="taskEditLinkClear">清除</button>
+            <button class="linkMini save" id="taskEditLinkOk">保存</button>
+          </div>
+          <div class="linkEditorHint" id="taskEditLinkStatus"></div>
+        </div>
+        <div class="taskFileBox" id="taskFileBox">
+          <div class="taskFileHead">
+            <b>📎 附件</b>
+            <span class="muted" id="taskFileHint"></span>
+          </div>
+          <div class="taskFileNames" id="taskFileName"></div>
+          <div class="rowBtns">
+            <button class="ghost" id="taskFileUpload">添加 / 替换文件</button>
+            <button class="ghost" id="taskFileOpen" disabled>打开第一个文件</button>
+          </div>
+        </div>
+        <div class="rowBtns editFoot">
+          <button class="ghost" id="taskEditCancel">取消</button>
+          <button class="primary" id="taskEditSave">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 截止 / 提醒 -->
+    <div class="overlay hidden" id="duePanel">
+      <div class="card dueCard" id="dueCard">
+        <button class="cardClose" id="dueClose">✕</button>
+        <h2>截止时间与提醒</h2>
+        <div id="dueMain">
+          <div class="dueField">
+            <div class="dateBox">
+              <button class="calBtn" id="dueCalBtn" type="button" aria-label="选择日期">📅</button>
+              <button id="dueTime" type="button">选择截止时间（可留空）</button>
+            </div>
+          </div>
+          <div class="remindList" id="remindList"></div>
+        </div>
+
+        <div id="duePickerView" class="hidden">
+          <div class="dateNav">
+            <button class="dateNavBtn" id="calPrev" type="button" aria-label="上个月">‹</button>
+            <b id="calMonth">2026 年 11 月</b>
+            <button class="dateNavBtn" id="calNext" type="button" aria-label="下个月">›</button>
+          </div>
+          <div class="calWeekdays" id="calWeekdays"></div>
+          <div class="calGrid" id="calGrid"></div>
+          <div class="datePreview" id="datePreview"></div>
+          <div class="timeWheels">
+            <div class="timeCol">
+              <span>时</span>
+              <div class="timeWheel" id="hourWheel"></div>
+            </div>
+            <i>:</i>
+            <div class="timeCol">
+              <span>分</span>
+              <div class="timeWheel" id="minuteWheel"></div>
+            </div>
+          </div>
+          <div class="rowBtns pickerBtns">
+            <button class="ghost" id="dateCancel">返回</button>
+            <button class="primary" id="dateOk">确定</button>
+          </div>
+        </div>
+        <div class="rowBtns">
+          <button class="ghost" id="clearDue">清除截止</button>
+          <button class="ghost" id="dueCancel">取消</button>
+          <button class="primary" id="dueSave">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 设置 -->
+    <div class="overlay hidden" id="settingsPanel">
+      <div class="card settingsCard">
+        <button class="cardClose" id="settingsClose">✕</button>
+        <h2>个人设置</h2>
+        <div class="setRow"><span>外观</span><div class="seg" id="themeSeg"><button data-v="system">跟随系统</button><button data-v="light">浅色</button><button data-v="dark">深色</button></div></div>
+        <div class="setRow"><span>字号</span><div class="seg" id="fontSeg"><button data-v="s">小</button><button data-v="m">中</button><button data-v="l">大</button></div></div>
+        <div class="setRow"><span>语言</span><div class="seg" id="langSeg"><button data-v="zh">中文</button><button data-v="en">English</button></div></div>
+        <label class="autoRow"><input type="checkbox" id="autoStartChk" /><span>开机自动启动</span></label>
+        <label class="autoRow"><input type="checkbox" id="notifyDueChk" /><span>到点提醒</span></label>
+        <div class="rowBtns">
+          <button class="ghost" id="exportDataBtn">导出备份</button>
+          <button class="ghost" id="importDataBtn">导入备份</button>
+          <button class="ghost" id="checkUpdateBtn">检查更新</button>
+        </div>
+        <p class="tips" id="filesInfoText"></p>
+      </div>
+    </div>
+
+    <!-- 检查更新 -->
+    <div class="overlay hidden" id="updatePanel">
+      <div class="card updateCard">
+        <button class="cardClose" id="updateClose">✕</button>
+        <h2>检查更新</h2>
+        <p class="updateLine" id="updateLine"></p>
+        <ul class="updateNotes" id="updateNotes"></ul>
+        <div class="updateProgress hidden" id="updateProgress">
+          <div class="updateBar"><i id="updateBarFill"></i></div>
+          <p id="updateProgressText"></p>
+        </div>
+        <p class="tips" id="updateTip"></p>
+        <div class="rowBtns">
+          <button class="ghost" id="updateCancel">关闭</button>
+          <button class="primary" id="updateOk">检查更新</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 通用确认 -->
+    <div class="overlay hidden" id="confirmPanel">
+      <div class="card confirmCard">
+        <h2 id="confirmTitle">确认</h2>
+        <p class="confirmBody" id="confirmBody"></p>
+        <input id="confirmNote" class="hidden" maxlength="300" autocomplete="off" />
+        <div class="rowBtns">
+          <button class="ghost" id="confirmCancel">取消</button>
+          <button class="primary" id="confirmOk">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast hidden" id="toast"></div>
+  </div>
+
+  <script src="tauri-api.js"></script>
+  <script src="stats.js"></script>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

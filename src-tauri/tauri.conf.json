@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TDLVV Lite Tauri",
+  "version": "0.1.0",
+  "identifier": "com.tdlvv.lite.tauri",
+  "build": {
+    "beforeDevCommand": "",
+    "devUrl": null,
+    "frontendDist": "../src"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "TDLVV Lite",
+        "width": 408,
+        "height": 680,
+        "minWidth": 340,
+        "minHeight": 460,
+        "decorations": false,
+        "transparent": true,
+        "resizable": true,
+        "center": true,
+        "visible": false,
+        "skipTaskbar": true,
+        "shadow": false
+      }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"]
+  }
+}
