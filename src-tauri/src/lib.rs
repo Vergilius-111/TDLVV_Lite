@@ -537,12 +537,14 @@ fn pick_release_asset(release: &Value) -> Value {
         .unwrap_or_default();
     let mut picked: Option<&Value> = None;
     // 只认极简版安装包：不能因为仓库里有团队版 setup.exe 就误下载成团队版
-    for pass in 0..2 {
+    for pass in 0..4 {
         for a in &assets {
             let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
             let ok = match pass {
                 0 => name.contains("tauri") && name.contains("lite") && name.ends_with(".exe"),
-                _ => name.contains("lite") && name.ends_with(".exe"),
+                1 => name.contains("lite") && name.ends_with(".exe"),
+                2 => name.contains("tauri") && name.contains("lite") && (name.ends_with(".zip") || name.ends_with(".dmg")),
+                _ => name.contains("lite") && (name.ends_with(".zip") || name.ends_with(".dmg")),
             };
             if ok { picked = Some(*a); break; }
         }
