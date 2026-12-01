@@ -8,14 +8,14 @@
 
 ## 安装
 
-到 [Releases](https://github.com/Vergilius-111/TDLVV_Lite/releases/latest) 下载对应平台的包：Windows 运行 `TDLVV-Lite-Tauri-v0.1.1-setup.exe`；macOS 下载 `TDLVV-Lite-Tauri-v0.1.1-mac-universal.zip`，解压后把 `TDLVV Lite Tauri.app` 拖进「应用程序」。应用默认在后台运行、不留前台窗口，点托盘图标 →「显示面板」即可呼出；托盘右键可退出。macOS 应用未签名且未公证，首次打开请在 Finder 右键 →「打开」。
+到 [Releases](https://github.com/Vergilius-111/TDLVV_Lite/releases/latest) 下载对应平台的包：Windows 运行 `TDLVV-Lite-Tauri-v0.1.1-setup.exe`；macOS 下载 `TDLVV-Lite-Tauri-v0.1.1-mac-universal.zip`，解压后把 `TDLVV Lite Tauri.app` 拖进「应用程序」。安装完成点「完成」会直接打开主面板；重复点击桌面图标只会唤起已有窗口，不会开多个后台。程序默认常驻托盘，点托盘图标 →「显示面板」即可呼出；托盘右键可退出。macOS 应用未签名且未公证，首次打开请在 Finder 右键 →「打开」。
 
 Windows 把任务数据和附件写在 **exe 所在目录**；macOS 写在 `~/Library/Application Support/TDLVV Lite/`：
 
 - `tdlvv-lite-state.json`：任务与完成状态
 - `tdlvv-lite-prefs.json`：主题、字号、语言、到点提醒等偏好
 - `tdlvv-lite-bounds.json`：窗口位置与大小记忆
-- `task-files/`：任务附件
+- `任务同名文件夹/`：每个带附件的任务对应一个文件夹，里面存原始文件；老版本的 `task-files/` 仍可读取。
 
 因此 Windows 建议安装在**当前用户可写**的目录（例如 `D:\TDLVV-Lite`）；如果装到 `C:\Program Files`，请以管理员身份运行，或把安装目录改为可写。卸载时请先在设置里「导出备份」，卸载程序不会自动删除上面的数据文件。
 
@@ -23,7 +23,7 @@ Windows 把任务数据和附件写在 **exe 所在目录**；macOS 写在 `~/Li
 
 - **迷你条 / 展开态**：鼠标离开数秒自动收起；迷你态最多显示若干条未完成任务，无任务时显示「（暂无待办）」；可手动点右上角按钮立即收起。
 - **任务**：底部输入框回车发布；单击勾选完成，双击任务在编辑框里改文字、链接/文件路径和截止提醒。
-- **链接 / 文件**：任务可挂网址（点图标用系统默认浏览器打开）或本地文件（点图标用资源管理器打开）。添加附件支持三种方式：点底部 💻 按钮选择（可多选）、把文件拖进窗口、在输入框 `Ctrl+V` 粘贴文件；一条任务可挂多个附件。
+- **链接 / 文件**：任务可挂网址（点图标用系统默认浏览器打开）或本地文件（点图标用资源管理器打开）。添加附件支持三种方式：点底部 💻 按钮选择（可多选）、把文件拖进窗口、在输入框 `Ctrl+V` 粘贴文件；一条任务可挂多个附件。新建任务时会在安装根目录（macOS 为 Application Support）自动建立与任务同名的文件夹，原始文件按原名存进去；任务上的 💻 图标用系统默认程序打开这个原始文件，编辑器里还能一键打开任务文件夹。
 - **截止与提醒**：点「⏰ 截止 / 提醒」打开日历，翻月选日期、滚轮选时/分，可设提前 1~48 小时提醒；只有设置过的任务才会显示 ⏰ 图标。到点弹系统通知（Windows 用 TDLVV 图标，macOS 用系统通知中心），去重后不会因重启重复弹。
 - **个人设置**：跟随系统 / 浅色 / 深色主题，小 / 中 / 大字号（立即生效并在重启后保持），中文 / English，到点提醒开关，导出 / 导入备份。
 - **检查更新**：从本仓库的 GitHub Releases 拉取最新版本和更新要点，可后台下载安装包并显示进度，完成后可一键打开安装包。安装包会下载到 `Downloads`，不占安装目录。

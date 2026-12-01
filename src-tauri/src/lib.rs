@@ -221,7 +221,7 @@ fn build_view(state: &AppState) -> Value {
         "windowShown": WINDOW_SHOWN.load(Ordering::Relaxed),
         "platform": "win32",
         "taskFilesRoot": install_root(state).to_string_lossy().to_string(),
-        "version": "0.1.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "board": {
             "id": "local",
             "kind": "local",
