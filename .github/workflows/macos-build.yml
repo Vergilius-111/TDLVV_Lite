@@ -11,7 +11,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -21,10 +21,10 @@ jobs:
         run: npm install
 
       - name: Build arm64 app
-        run: npm run tauri build -- --target aarch64-apple-darwin --bundles app
+        run: npm run build -- --target aarch64-apple-darwin --bundles app
 
       - name: Build x64 app
-        run: npm run tauri build -- --target x86_64-apple-darwin --bundles app
+        run: npm run build -- --target x86_64-apple-darwin --bundles app
 
       - name: Combine into universal app and zip
         shell: bash
