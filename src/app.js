@@ -12,7 +12,7 @@ const el = {};
   'attachPanel','attachClose','attachTitle','attachSub','attachDrop','attachInput','attachInfo','attachPick','attachCancel','attachSave',
   'taskEditPanel','taskEditCard','taskEditClose','taskEditText','taskEditTitle','taskEditCancel','taskEditSave',
   'taskEditLinkBlock','taskEditLinkInput','taskEditLinkClear','taskEditLinkOk','taskEditLinkStatus',
-  'taskFileBox','taskFileName','taskFileHint','taskFileOpen','taskFileUpload',
+  'taskFileBox','taskFileName','taskFileHint','taskFileOpen','taskFileFolder','taskFileUpload',
   'duePanel','dueClose','dueMain','dueTime','dueCalBtn','clearDue','remindList','dueCancel','dueSave',
   'duePickerView','calPrev','calNext','calMonth','calWeekdays','calGrid','datePreview','hourWheel','minuteWheel','dateCancel','dateOk',
   'taskEditDueBtn',
@@ -56,6 +56,8 @@ let updatePollTimer = null;
 let toastTimer = null;
 let confirmResolver = null;
 let confirmDefaultOk = false;
+// 首次安装/刚被图标唤起时保持展开面板，用户动手之前不自动收成迷你条。
+let firstRunHold = false;
 
 /* 迷你条状态：与完整版逐行一致 */
 let miniMode = false;
@@ -491,6 +493,7 @@ function scheduleRest(delay) {
   collapseTimer = setTimeout(() => { if (canRest()) setMini(true); }, delay == null ? 600 : delay);
 }
 function autoRestTick() {
+  if (firstRunHold) return;
   if (!S || miniMode || miniCollapsing || morphDir) { awaySince = 0; return; }
   if (editingId || anyPanelOpen() || windowResizing || dragExpanding) { awaySince = 0; return; }
   const a = document.activeElement;
@@ -531,7 +534,7 @@ function render() {
   if (S.shot) window.__tdlvvLite = { mini: setMini, fit: fitMini, ghost: showMiniGhost, unghost: hideMiniGhost };
   if (window.TDLVV_I18N) window.TDLVV_I18N.apply();
   if (miniMode) setTimeout(fitMini, 50);
-  else if (!restOnce) { restOnce = true; scheduleRest(2200); }
+  else if (!restOnce && !firstRunHold) { restOnce = true; scheduleRest(2200); }
 }
 
 function renderTasks() {
@@ -831,12 +834,12 @@ function renderTaskFileBox(t) {
   const list = filesOf(t);
   if (!list.length) {
     el.taskFileName.textContent = '还没有附件';
-    el.taskFileHint.textContent = '';
+    el.taskFileHint.textContent = t.folderPath ? `${isEnglishUI() ? 'Task folder' : '任务文件夹'}：${t.folderPath}` : '';
     el.taskFileOpen.disabled = true;
     return;
   }
-  el.taskFileName.textContent = list.map((f) => `${f.displayName || f.name || '任务文件'}${f.version ? ' · v' + f.version : ''}`).join('\n');
-  el.taskFileHint.textContent = `共 ${list.length} 个附件`;
+  el.taskFileName.textContent = list.map((f) => f.displayName || f.name || '任务文件').join('\n');
+  el.taskFileHint.textContent = `${isEnglishUI() ? 'Task folder' : '任务文件夹'}：${t.folderPath || t.folder || ''} · ${list.length}`;
   el.taskFileOpen.disabled = false;
 }
 
@@ -1035,7 +1038,8 @@ async function addTask() {
     dueAt: pendingDueAt,
     remindHours: pendingRemindHours,
     linkType: pendingLinkType,
-    linkTarget: pendingLinkTarget
+    linkTarget: pendingLinkTarget,
+    files: pendingTaskFiles.map((f) => ({ name: f.name, data: f.data }))
   });
   if (!r || !r.ok) {
     el.newTask.value = text;
@@ -1049,7 +1053,8 @@ async function addTask() {
     const created = tasks().find((x) => x.text === text && x.creatorId === 'me');
     if (created) targetId = created.id;
   }
-  for (let i = 0; i < pendingTaskFiles.length; i++) {
+  const saved = Number((r && r.filesSaved) || 0);
+  for (let i = saved; i < pendingTaskFiles.length; i++) {
     const f = pendingTaskFiles[i];
     const up = await api.attachFile({ taskId: targetId, name: f.name, data: f.data, fileId: f.id, append: i > 0 });
     if (!up || !up.ok) toast((up && up.error) || '任务文件保存失败');
@@ -1161,6 +1166,13 @@ function openSettings() {
 
 /* ---------------- 事件绑定 ---------------- */
 function bind() {
+  const releaseHold = () => {
+    if (!firstRunHold) return;
+    firstRunHold = false;
+    restSuppressUntil = Date.now() + 4000;
+  };
+  window.addEventListener('pointerdown', releaseHold, { once: true });
+  window.addEventListener('keydown', releaseHold, { once: true });
   el.btnAddTask.onclick = () => addTask();
   el.newTask.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); addTask(); }
@@ -1270,6 +1282,12 @@ function bind() {
     if (!taskEditCtx) return;
     api.openTaskFile({ taskId: taskEditCtx.id }).then((r) => {
       if (!r || !r.ok) toast((r && r.error) || '打开文件失败');
+    });
+  };
+  el.taskFileFolder.onclick = () => {
+    if (!taskEditCtx) return;
+    api.openTaskFolder({ taskId: taskEditCtx.id }).then((r) => {
+      if (!r || !r.ok) toast((r && r.error) || '打开任务文件夹失败');
     });
   };
 
@@ -1609,12 +1627,19 @@ async function checkReminders() {
 async function init() {
   bind();
   api.onState((v) => { S = v; render(); });
+  if (api.onShow) api.onShow(() => {
+    firstRunHold = false;
+    restSuppressUntil = Date.now() + 4000;
+    if (miniMode) setMini(false);
+    setTimeout(focusComposer, 120);
+  });
   api.onOpenTask(({ taskId }) => {
     if (!taskId) return;
     if (miniMode) setMini(false);
     setTimeout(() => startEdit(taskId), 260);
   });
   S = await api.getState();
+  firstRunHold = !!S.firstRun || S.windowShown === false;
   render();
   checkReminders();
   setInterval(autoRestTick, 500);

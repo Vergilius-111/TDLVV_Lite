@@ -4,11 +4,11 @@
 
 > 本仓库只放 **极简版**。多人协作、团队同步、设备码、局域网发现、cloudflared 内网穿透等功能在团队版仓库 [Vergilius-111/TDLVV](https://github.com/Vergilius-111/TDLVV)，两者数据和安装包互不通用。
 
-[下载最新版](https://github.com/Vergilius-111/TDLVV_Lite/releases/latest) · 当前版本 **v0.1.0** · Windows 10/11 x64 · macOS 11+（Apple Silicon / Intel 通用包）
+[下载最新版](https://github.com/Vergilius-111/TDLVV_Lite/releases/latest) · 当前版本 **v0.1.1** · Windows 10/11 x64 · macOS 11+（Apple Silicon / Intel 通用包）
 
 ## 安装
 
-到 [Releases](https://github.com/Vergilius-111/TDLVV_Lite/releases/latest) 下载对应平台的包：Windows 运行 `TDLVV-Lite-Tauri-v0.1.0-setup.exe`；macOS 下载 `TDLVV-Lite-Tauri-v0.1.0-mac-universal.zip`，解压后把 `TDLVV Lite Tauri.app` 拖进「应用程序」。应用默认在后台运行、不留前台窗口，点托盘图标 →「显示面板」即可呼出；托盘右键可退出。macOS 应用未签名且未公证，首次打开请在 Finder 右键 →「打开」。
+到 [Releases](https://github.com/Vergilius-111/TDLVV_Lite/releases/latest) 下载对应平台的包：Windows 运行 `TDLVV-Lite-Tauri-v0.1.1-setup.exe`；macOS 下载 `TDLVV-Lite-Tauri-v0.1.1-mac-universal.zip`，解压后把 `TDLVV Lite Tauri.app` 拖进「应用程序」。应用默认在后台运行、不留前台窗口，点托盘图标 →「显示面板」即可呼出；托盘右键可退出。macOS 应用未签名且未公证，首次打开请在 Finder 右键 →「打开」。
 
 Windows 把任务数据和附件写在 **exe 所在目录**；macOS 写在 `~/Library/Application Support/TDLVV Lite/`：
 
@@ -42,7 +42,7 @@ npm run build -- --target x86_64-pc-windows-msvc
 产物位置：
 
 - 裸 exe：`src-tauri/target/release/tdlvv-lite-tauri.exe`
-- NSIS 安装包：`src-tauri/target/release/bundle/nsis/TDLVV Lite Tauri_0.1.0_x64-setup.exe`
+- NSIS 安装包：`src-tauri/target/release/bundle/nsis/TDLVV Lite Tauri_0.1.1_x64-setup.exe`
 
 macOS 通用包用仓库里的 `.github/workflows/macos-build.yml`：在 GitHub 页面手动触发「Build macOS universal」，它会在 macOS 机器上分别编译 arm64 / x64，用 `lipo` 合成通用 app 并产出 zip，再从 Actions 页面下载。本地构建命令为 `npm run tauri build -- --bundles app`。
 

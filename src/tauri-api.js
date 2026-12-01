@@ -38,13 +38,21 @@
   window.api = {
     getState: () => invoke('get_state'),
     onState: (cb) => listen('state', cb),
+    onShow: (cb) => listen('tdlvv-show', cb),
     onWindowResizing: () => {},
     onWindowFocus: () => {},
     onOpenTask: () => {},
 
     exportData: () => invoke('dummy'),
     importData: () => invoke('dummy'),
-    action: (teamId, type, payload) => invoke('team_action', { payload: { type, ...(payload || {}) } }),
+    // 新建任务时把待发布附件一起交给后端，后端在同一个任务文件夹里写原始文件。
+    action: (teamId, type, payload) => {
+      const p = { type, ...(payload || {}) };
+      if (Array.isArray(p.files)) {
+        p.files = p.files.map((f) => ({ ...f, data: Array.from(f && f.data ? f.data : []) }));
+      }
+      return invoke('team_action', { payload: p });
+    },
 
 
     setTheme: (theme) => invoke('set_theme', { theme }),
@@ -67,7 +75,7 @@
     }),
     readClipboardFiles: () => Promise.resolve({ ok: true, files: [] }),
     openTaskFile: (payload) => invoke('open_task_file', { payload }),
-    openTaskFolder: () => invoke('dummy'),
+    openTaskFolder: (payload) => invoke('open_task_folder', { payload }),
     filesInfo: () => invoke('files_info'),
 
     pin: (on) => invoke('win_pin', { on }),

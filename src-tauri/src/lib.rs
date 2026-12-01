@@ -1,6 +1,8 @@
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,7 +14,12 @@ struct AppState {
     board: Mutex<Value>,
     prefs: Mutex<Value>,
     data_path: PathBuf,
+    first_run: bool,
 }
+
+// 窗口当前是否处于可见状态：隐藏启动时禁止前端自动收成迷你条，
+// 否则隐藏窗口里改尺寸会被忽略，首次唤起就变成“巨大的迷你条”。
+static WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
 
 // 迷你态切换前记住展开态的原始位置和尺寸，恢复时按原样还原。
 struct MiniBounds {
@@ -53,6 +60,69 @@ fn rid() -> String {
         x = x / chars.len() as u64 + 1;
     }
     out
+}
+
+// 单实例锁与唤起请求放在可写目录：优先数据目录，安装目录只读时退回系统临时目录。
+fn runtime_dir(data_path: &PathBuf) -> PathBuf {
+    let dir = data_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+    let probe = dir.join(".tdlvv-lite-write-test");
+    if fs::write(&probe, b"").is_ok() {
+        let _ = fs::remove_file(&probe);
+        return dir;
+    }
+    let fallback = std::env::temp_dir().join("tdlvv-lite");
+    let _ = fs::create_dir_all(&fallback);
+    fallback
+}
+
+fn instance_lock_path(data_path: &PathBuf) -> PathBuf {
+    runtime_dir(data_path).join("tdlvv-lite-instance.lock")
+}
+
+fn show_request_path(data_path: &PathBuf) -> PathBuf {
+    runtime_dir(data_path).join("tdlvv-lite-show.request")
+}
+
+// 返回 (锁文件守卫, 是否已有实例)。拿不到锁文件本身时按单实例继续，避免只读目录把程序挡在门外。
+#[cfg(windows)]
+fn acquire_instance_lock(path: &PathBuf) -> (Option<fs::File>, bool) {
+    use std::os::windows::io::AsRawHandle;
+    type Handle = *mut std::ffi::c_void;
+    unsafe extern "system" {
+        fn LockFileEx(h_file: Handle, flags: u32, reserved: u32, low: u32, high: u32, overlapped: *mut std::ffi::c_void) -> i32;
+    }
+    const FAIL_IMMEDIATELY: u32 = 0x1;
+    const EXCLUSIVE: u32 = 0x2;
+    let file = match OpenOptions::new().create(true).read(true).write(true).open(path) {
+        Ok(f) => f,
+        Err(_) => return (None, false),
+    };
+    let ok = unsafe {
+        LockFileEx(file.as_raw_handle() as Handle, FAIL_IMMEDIATELY | EXCLUSIVE, 0, 1, 0, std::ptr::null_mut())
+    };
+    if ok == 0 { (None, true) } else { (Some(file), false) }
+}
+
+#[cfg(unix)]
+fn acquire_instance_lock(path: &PathBuf) -> (Option<fs::File>, bool) {
+    use std::os::unix::io::AsRawFd;
+    unsafe extern "C" { fn flock(fd: i32, operation: i32) -> i32; }
+    const LOCK_EX: i32 = 2;
+    const LOCK_NB: i32 = 4;
+    let file = match OpenOptions::new().create(true).read(true).write(true).open(path) {
+        Ok(f) => f,
+        Err(_) => return (None, false),
+    };
+    if unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } == 0 {
+        (Some(file), false)
+    } else {
+        (None, true)
+    }
+}
+
+fn request_show(data_path: &PathBuf) {
+    let stamp = format!("{}:{}", std::process::id(), now_ms());
+    let _ = fs::write(show_request_path(data_path), stamp);
 }
 
 fn default_board() -> Value {
@@ -147,8 +217,10 @@ fn build_view(state: &AppState) -> Value {
         "autoStart": prefs["autoStart"].as_bool().unwrap_or(false),
         "notifyDue": prefs["notifyDue"].as_bool().unwrap_or(true),
         "shot": true,
+        "firstRun": state.first_run,
+        "windowShown": WINDOW_SHOWN.load(Ordering::Relaxed),
         "platform": "win32",
-        "taskFilesRoot": "",
+        "taskFilesRoot": install_root(state).to_string_lossy().to_string(),
         "version": "0.1.0",
         "board": {
             "id": "local",
@@ -281,24 +353,46 @@ fn team_action(app: AppHandle, state: State<'_, AppState>, payload: Value) -> Va
     let typ = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let result = apply_action(&app, &state, typ, &payload);
     match result {
-        Ok(created_id) => {
+        Ok((created_id, files_saved)) => {
             let _ = save_board(&state);
             push_state(&app, &state);
-            json!({ "ok": true, "changed": true, "createdId": created_id })
+            json!({ "ok": true, "changed": true, "createdId": created_id, "filesSaved": files_saved })
         }
         Err(e) => json!({ "ok": false, "error": e }),
     }
 }
 
-fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Result<String, String> {
+fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Result<(String, usize), String> {
     let mut board = state.board.lock().map_err(|e| e.to_string())?;
     let tasks = tasks_mut(&mut board);
 
     match typ {
         "addTask" => {
             let text = p.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
-            if text.is_empty() { return Ok(String::new()); }
+            if text.is_empty() { return Ok((String::new(), 0)); }
             let id = rid();
+            // 每个任务在安装根目录建一个与任务同名的文件夹，原始文件按原文件名存进去。
+            let root = install_root(state);
+            let base: String = safe_file_name(text).chars().take(80).collect();
+            let base = if base.is_empty() { "任务".to_string() } else { base };
+            let folder = unique_name(&root, &base);
+            let folder_path = root.join(&folder);
+            let _ = fs::create_dir_all(&folder_path);
+            let mut saved = 0usize;
+            let mut metas = Vec::new();
+            if let Some(arr) = p.get("files").and_then(|v| v.as_array()) {
+                for f in arr {
+                    let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("任务文件").to_string();
+                    let bytes: Vec<u8> = f.get("data").and_then(|v| v.as_array())
+                        .map(|a| a.iter().filter_map(|v| v.as_u64().map(|x| x as u8)).collect())
+                        .unwrap_or_default();
+                    if bytes.is_empty() || bytes.len() > 200 * 1024 * 1024 { continue; }
+                    let stored_name = unique_name(&folder_path, &name);
+                    if fs::write(folder_path.join(&stored_name), &bytes).is_err() { continue; }
+                    metas.push(file_meta(state, &folder, &name, &stored_name, bytes.len(), 1));
+                    saved += 1;
+                }
+            }
             let due_at = p.get("dueAt").and_then(|v| v.as_i64()).unwrap_or(0);
             let remind_hours = p.get("remindHours").and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 48);
             let mut t = Map::new();
@@ -315,8 +409,10 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
                 due_at - remind_hours * 3600_000
             } else { 0 }));
             t.insert("creatorId".into(), json!("me"));
-            t.insert("files".into(), json!([]));
-            t.insert("file".into(), Value::Null);
+            t.insert("folder".into(), json!(folder));
+            t.insert("folderPath".into(), json!(folder_path.to_string_lossy().to_string()));
+            t.insert("files".into(), json!(metas));
+            t.insert("file".into(), metas.first().cloned().unwrap_or(Value::Null));
             t.insert("personalDoneBy".into(), json!({}));
             t.insert("assigneeIds".into(), json!([]));
             t.insert("fields".into(), json!({}));
@@ -326,7 +422,7 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
             board["rev"] = json!(board["rev"].as_i64().unwrap_or(1) + 1);
             drop(board);
             let _ = app;
-            Ok(id)
+            Ok((id, saved))
         }
         "toggleTask" => {
             let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("");
@@ -339,7 +435,7 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
                 t["remindAt"] = json!(if done || due_at <= 0 || hours <= 0 { 0 } else { due_at - hours * 3600_000 });
                 board["rev"] = json!(board["rev"].as_i64().unwrap_or(1) + 1);
             }
-            Ok(String::new())
+            Ok((String::new(), 0))
         }
         "editTask" => {
             let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("");
@@ -364,7 +460,7 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
                 }
                 board["rev"] = json!(board["rev"].as_i64().unwrap_or(1) + 1);
             }
-            Ok(String::new())
+            Ok((String::new(), 0))
         }
         "deleteTask" => {
             let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("");
@@ -373,7 +469,7 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
             if tasks.len() != before {
                 board["rev"] = json!(board["rev"].as_i64().unwrap_or(1) + 1);
             }
-            Ok(String::new())
+            Ok((String::new(), 0))
         }
         "pinTask" => {
             let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("");
@@ -383,9 +479,9 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
                 t["pinnedAt"] = json!(if on { now_ms() } else { 0 });
                 board["rev"] = json!(board["rev"].as_i64().unwrap_or(1) + 1);
             }
-            Ok(String::new())
+            Ok((String::new(), 0))
         }
-        _ => Ok(String::new()),
+        _ => Ok((String::new(), 0)),
     }
 }
 
@@ -705,8 +801,13 @@ fn set_autostart(app: AppHandle, state: State<'_, AppState>, on: bool) {
     push_state(&app, &state);
 }
 
+// Windows 上数据文件就写在安装根目录；macOS 安装包只读，写在“.Application Support”。
+fn install_root(state: &AppState) -> PathBuf {
+    state.data_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
+}
+
 fn task_files_dir(state: &AppState) -> PathBuf {
-    state.data_path.parent().unwrap_or(std::path::Path::new(".")).join("task-files")
+    install_root(state).join("task-files")
 }
 
 fn safe_file_name(name: &str) -> String {
@@ -718,14 +819,77 @@ fn safe_file_name(name: &str) -> String {
     if s.is_empty() { "task-file".to_string() } else { s }
 }
 
+// 目录/文件名冲突时加 -2、-3 后缀，保证原始文件名不丢。
+fn unique_name(dir: &Path, base: &str) -> String {
+    let clean = safe_file_name(base);
+    if !dir.join(&clean).exists() { return clean; }
+    let (stem, ext) = match clean.rfind('.') {
+        Some(i) if i > 0 => (clean[..i].to_string(), clean[i..].to_string()),
+        _ => (clean.clone(), String::new()),
+    };
+    for i in 2..10000 {
+        let candidate = format!("{}-{}{}", stem, i, ext);
+        if !dir.join(&candidate).exists() { return candidate; }
+    }
+    format!("{}-{}", clean, rid())
+}
+
+fn file_meta(state: &AppState, folder: &str, name: &str, stored_name: &str, size: usize, version: u64) -> Value {
+    let root = install_root(state);
+    let path = root.join(folder).join(stored_name);
+    json!({
+        "id": rid(),
+        "name": name,
+        "displayName": name,
+        "fileName": stored_name,
+        "size": size,
+        "version": version,
+        "folder": folder,
+        "path": path.to_string_lossy().to_string(),
+        "storedRel": format!("{}/{}", folder, stored_name),
+        "root": root.to_string_lossy().to_string(),
+        "createdAt": now_ms()
+    })
+}
+
+// 用系统默认程序打开原始文件 / 文件夹，零新增依赖。
+fn open_with_default(path: &PathBuf) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        type Hwnd = *mut std::ffi::c_void;
+        unsafe extern "system" {
+            fn ShellExecuteW(hwnd: Hwnd, operation: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> *mut std::ffi::c_void;
+        }
+        let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+        let target: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let r = unsafe {
+            ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), 5)
+        };
+        if (r as isize) > 32 { Ok(()) } else { Err("系统无法打开这个文件".to_string()) }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
 #[tauri::command]
 fn files_info(state: State<'_, AppState>) -> Value {
-    let root = task_files_dir(&state);
+    let root = install_root(&state);
     let mut count = 0usize;
     if let Ok(entries) = fs::read_dir(&root) {
         for e in entries.flatten() {
-            if e.path().is_dir() {
-                if let Ok(inner) = fs::read_dir(e.path()) { count += inner.count(); }
+            let name = e.file_name().to_string_lossy().to_string();
+            if e.path().is_dir() && name != "task-files" {
+                if let Ok(inner) = fs::read_dir(e.path()) {
+                    for f in inner.flatten() { if f.path().is_file() { count += 1; } }
+                }
             }
         }
     }
@@ -735,7 +899,7 @@ fn files_info(state: State<'_, AppState>) -> Value {
 #[tauri::command]
 fn attach_file(payload: Value, app: AppHandle, state: State<'_, AppState>) -> Value {
     let task_id = payload.get("taskId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("任务文件");
+    let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("任务文件").to_string();
     let bytes: Vec<u8> = match payload.get("data") {
         Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_u64().map(|x| x as u8)).collect(),
         _ => Vec::new(),
@@ -744,46 +908,39 @@ fn attach_file(payload: Value, app: AppHandle, state: State<'_, AppState>) -> Va
     if bytes.len() > 200 * 1024 * 1024 { return json!({ "ok": false, "error": "文件不能超过 200MB" }); }
 
     let mut board = match state.board.lock() { Ok(b) => b, Err(e) => return json!({ "ok": false, "error": e.to_string() }) };
-    let version = {
-        let task = board["tasks"].as_array().and_then(|a| a.iter().find(|t| t["id"].as_str() == Some(task_id.as_str())));
-        match task {
-            None => return json!({ "ok": false, "error": "任务不存在" }),
-            Some(t) => {
-                let vb = t["files"].as_array().map(|a| a.len() as u64).unwrap_or(0);
-                let v1 = t["file"].get("version").and_then(|v| v.as_u64()).unwrap_or(0);
-                vb.max(v1) + 1
-            }
-        }
-    };
-    let dir = task_files_dir(&state).join(&task_id);
-    if let Err(e) = fs::create_dir_all(&dir) { return json!({ "ok": false, "error": e.to_string() }); }
-    let file_name = format!("v{}-{}", version, safe_file_name(name));
-    let rel = format!("task-files/{}/{}", task_id, file_name);
-    if let Err(e) = fs::write(dir.join(&file_name), &bytes) {
+    let file_id = payload.get("fileId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("").to_string();
+    let id = if file_id.is_empty() { rid() } else { file_id.clone() };
+    let task = board["tasks"].as_array().and_then(|a| a.iter().find(|t| t["id"].as_str() == Some(task_id.as_str())));
+    let task = match task { Some(t) => t.clone(), None => return json!({ "ok": false, "error": "任务不存在" }) };
+    let root = install_root(&state);
+    let mut folder = task["folder"].as_str().unwrap_or("").to_string();
+    if folder.is_empty() {
+        let text = task["text"].as_str().unwrap_or("任务");
+        let base: String = safe_file_name(text).chars().take(80).collect();
+        folder = unique_name(&root, &base);
+    }
+    let folder_path = root.join(&folder);
+    if let Err(e) = fs::create_dir_all(&folder_path) { return json!({ "ok": false, "error": e.to_string() }); }
+    let existing = task["files"].as_array().and_then(|a| a.iter().find(|f| f["id"].as_str() == Some(id.as_str()))).cloned();
+    let stored_name = existing.as_ref().and_then(|f| f["fileName"].as_str()).map(|s| s.to_string())
+        .unwrap_or_else(|| unique_name(&folder_path, &name));
+    if let Err(e) = fs::write(folder_path.join(&stored_name), &bytes) {
         return json!({ "ok": false, "error": e.to_string() });
     }
-    let file_id = payload.get("fileId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("");
-    let id = if file_id.is_empty() { rid() } else { file_id.to_string() };
-    let meta = json!({
-        "id": id,
-        "name": name,
-        "displayName": name,
-        "size": bytes.len(),
-        "version": version,
-        "storedRel": rel,
-        "root": task_files_dir(&state).to_string_lossy().to_string(),
-        "createdAt": now_ms()
-    });
-    {
-        let task = board["tasks"].as_array_mut().and_then(|a| a.iter_mut().find(|t| t["id"].as_str() == Some(task_id.as_str())));
-        if let Some(t) = task {
-            if !t["files"].is_array() { t["files"] = json!([]); }
-            if let Some(arr) = t["files"].as_array_mut() {
-                arr.retain(|f| f["id"].as_str() != Some(id.as_str()));
-                arr.push(meta.clone());
-            }
-            board["rev"] = json!(board["rev"].as_i64().unwrap_or(1) + 1);
+    let version = task["files"].as_array().map(|a| a.len() as u64 + 1).unwrap_or(1);
+    let mut meta = file_meta(&state, &folder, &name, &stored_name, bytes.len(), version);
+    meta["id"] = json!(id);
+    if let Some(task) = board["tasks"].as_array_mut().and_then(|a| a.iter_mut().find(|t| t["id"].as_str() == Some(task_id.as_str()))) {
+        task["folder"] = json!(folder);
+        task["folderPath"] = json!(folder_path.to_string_lossy().to_string());
+        if !task["files"].is_array() { task["files"] = json!([]); }
+        if let Some(arr) = task["files"].as_array_mut() {
+            arr.retain(|f| f["id"].as_str() != Some(id.as_str()));
+            arr.push(meta.clone());
         }
+        let first_file = arr_first(&task["files"]);
+        task["file"] = first_file;
+        board["rev"] = json!(board["rev"].as_i64().unwrap_or(1) + 1);
     }
     drop(board);
     let _ = save_board(&state);
@@ -791,30 +948,106 @@ fn attach_file(payload: Value, app: AppHandle, state: State<'_, AppState>) -> Va
     json!({ "ok": true, "file": meta })
 }
 
+fn arr_first(v: &Value) -> Value {
+    v.as_array().and_then(|a| a.first().cloned()).unwrap_or(Value::Null)
+}
+
+// 兼容旧版元数据：优先绝对路径，其次新/旧两种相对路径，最后按任务文件夹名搜索。
+fn resolve_task_file(state: &AppState, task: &Value, meta: &Value) -> Option<PathBuf> {
+    let root = install_root(state);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(p) = meta["path"].as_str() { candidates.push(PathBuf::from(p)); }
+    if let Some(rel) = meta["storedRel"].as_str() {
+        candidates.push(root.join(rel));
+        candidates.push(task_files_dir(state).join(rel));
+        let tail = Path::new(rel).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let folder = task["folder"].as_str().unwrap_or("");
+        if !folder.is_empty() {
+            candidates.push(root.join(folder).join(&tail));
+            candidates.push(root.join(folder).join(meta["name"].as_str().unwrap_or("")));
+        }
+        candidates.push(task_files_dir(state).join(task["id"].as_str().unwrap_or("")).join(&tail));
+    }
+    if let Some(folder) = task["folder"].as_str() {
+        candidates.push(root.join(folder).join(meta["fileName"].as_str().unwrap_or("")));
+    }
+    for p in candidates { if p.is_file() { return Some(p); } }
+    let file_name = meta["fileName"].as_str().or_else(|| meta["name"].as_str()).unwrap_or("");
+    if !file_name.is_empty() {
+        if let Ok(entries) = fs::read_dir(&root) {
+            for e in entries.flatten() {
+                let p = e.path().join(file_name);
+                if p.is_file() { return Some(p); }
+            }
+        }
+    }
+    None
+}
+
 #[tauri::command]
 fn open_task_file(payload: Value, state: State<'_, AppState>) -> Value {
     let task_id = payload.get("taskId").and_then(|v| v.as_str()).unwrap_or("");
     let file_id = payload.get("fileId").and_then(|v| v.as_str()).unwrap_or("");
     let board = match state.board.lock() { Ok(b) => b, Err(e) => return json!({ "ok": false, "error": e.to_string() }) };
-    let task = board["tasks"].as_array().and_then(|a| a.iter().find(|t| t["id"].as_str() == Some(task_id)));
-    let meta = task.and_then(|t| {
-        let all: Vec<Value> = if let Some(a) = t["files"].as_array() { a.clone() } else { vec![] };
-        all.into_iter().find(|f| f["id"].as_str() == Some(file_id) || file_id.is_empty())
-    });
+    let task = board["tasks"].as_array().and_then(|a| a.iter().find(|t| t["id"].as_str() == Some(task_id))).cloned();
+    let task = match task { Some(t) => t, None => return json!({ "ok": false, "error": "任务不存在" }) };
+    let all: Vec<Value> = if let Some(a) = task["files"].as_array() { a.clone() }
+        else { task["file"].as_object().map(|_| vec![task["file"].clone()]).unwrap_or_default() };
+    let meta = if file_id.is_empty() { all.first().cloned() }
+        else { all.into_iter().find(|f| f["id"].as_str() == Some(file_id)) };
     drop(board);
     let meta = match meta { Some(m) => m, None => return json!({ "ok": false, "error": "这条任务还没有文件" }) };
-    let root = meta["root"].as_str().unwrap_or("");
-    let rel = meta["storedRel"].as_str().unwrap_or("");
-    let path = if root.is_empty() { task_files_dir(&state).join(rel) } else { PathBuf::from(root).join(rel) };
-    if !path.exists() { return json!({ "ok": false, "error": "文件不存在" }); }
-    match std::process::Command::new("explorer.exe").arg(&path).spawn() {
-        Ok(_) => json!({ "ok": true, "path": path.to_string_lossy().to_string() }),
-        Err(e) => json!({ "ok": false, "error": e.to_string() }),
+    let path = match resolve_task_file(&state, &task, &meta) {
+        Some(p) => p,
+        None => return json!({ "ok": false, "error": "文件不存在，可能被移走了" }),
+    };
+    match open_with_default(&path) {
+        Ok(()) => json!({ "ok": true, "path": path.to_string_lossy().to_string() }),
+        Err(e) => json!({ "ok": false, "error": e }),
     }
 }
 
 #[tauri::command]
-fn win_close(window: WebviewWindow) {
+fn open_task_folder(payload: Value, state: State<'_, AppState>) -> Value {
+    let task_id = payload.get("taskId").and_then(|v| v.as_str()).unwrap_or("");
+    let board = match state.board.lock() { Ok(b) => b, Err(e) => return json!({ "ok": false, "error": e.to_string() }) };
+    let task = board["tasks"].as_array().and_then(|a| a.iter().find(|t| t["id"].as_str() == Some(task_id))).cloned();
+    drop(board);
+    let task = match task { Some(t) => t, None => return json!({ "ok": false, "error": "任务不存在" }) };
+    let root = install_root(&state);
+    let folder = task["folder"].as_str().unwrap_or("");
+    let path = if folder.is_empty() {
+        let text = task["text"].as_str().unwrap_or("任务");
+        root.join(safe_file_name(text).chars().take(80).collect::<String>())
+    } else { root.join(folder) };
+    if !path.exists() { let _ = fs::create_dir_all(&path); }
+    match open_with_default(&path) {
+        Ok(()) => json!({ "ok": true, "path": path.to_string_lossy().to_string() }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
+// 统一唤起入口：还原迷你态尺寸、显示、聚焦，并通知前端切回展开面板。
+fn show_main(app: &AppHandle) {
+    WINDOW_SHOWN.store(true, Ordering::Relaxed);
+    if let Some(win) = app.get_webview_window("main") {
+        let mini_base = MINI_BOUNDS.lock().ok().and_then(|g| if g.active { g.base } else { None });
+        if let Some((x, y, w, h)) = mini_base {
+            if let Ok(mut g) = MINI_BOUNDS.lock() { g.active = false; g.base = None; }
+            let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        let _ = win.show();
+        let _ = win.set_focus();
+        #[cfg(target_os = "macos")]
+        let _ = app.show();
+        let _ = app.emit("tdlvv-show", ());
+    }
+}
+
+#[tauri::command]
+fn win_close(app: AppHandle, window: WebviewWindow) {
+    WINDOW_SHOWN.store(false, Ordering::Relaxed);
     let _ = window.hide();
 }
 
@@ -876,9 +1109,8 @@ fn win_mini(window: WebviewWindow, payload: Value) {
 }
 
 #[tauri::command]
-fn win_show(window: WebviewWindow) {
-    let _ = window.show();
-    let _ = window.set_focus();
+fn win_show(app: AppHandle) {
+    show_main(&app);
 }
 
 #[tauri::command]
@@ -933,11 +1165,18 @@ pub fn run() {
         .join("tdlvv-lite-state.json");
     #[cfg(not(target_os = "macos"))]
     let data_path = exe_dir.join("tdlvv-lite-state.json");
+    let first_run = !data_path.exists();
+    // 第二次点击桌面图标：写唤起请求后退出，由已运行的实例打开主面板。
+    let (_instance_lock, already_running) = acquire_instance_lock(&instance_lock_path(&data_path));
+    if already_running {
+        request_show(&data_path);
+        std::process::exit(0);
+    }
     let board = load_board(&data_path);
     let prefs = load_prefs(&data_path);
 
     tauri::Builder::default()
-        .manage(AppState { board: Mutex::new(board), prefs: Mutex::new(prefs), data_path })
+        .manage(AppState { board: Mutex::new(board), prefs: Mutex::new(prefs), data_path, first_run })
         .setup(|app| {
             let handle = app.handle().clone();
             if let Some(win) = app.get_webview_window("main") {
@@ -955,6 +1194,21 @@ pub fn run() {
                 // 宽高/位置保存由渲染层 resize 事件调用 save_bounds 完成。
                 // 不要在这里监听窗口事件并反向查询窗口，会在主线程死锁。
             }
+            // 新安装/首次运行：安装器点“完成”后直接看到主面板，而不是只有托盘图标。
+            let is_first = app.state::<AppState>().first_run;
+            if is_first {
+                show_main(&handle);
+            }
+            // 轮询“唤起请求”：桌面图标重复点击时由老实例打开主面板。
+            let poll_handle = handle.clone();
+            let poll_path = show_request_path(&app.state::<AppState>().data_path);
+            thread::spawn(move || loop {
+                thread::sleep(Duration::from_millis(400));
+                if fs::read_to_string(&poll_path).map(|s| !s.is_empty()).unwrap_or(false) {
+                    let _ = fs::write(&poll_path, b"");
+                    show_main(&poll_handle);
+                }
+            });
             let show_item = MenuItem::new(&handle, "显示面板", true, None::<&str>)?;
             let quit_item = MenuItem::new(&handle, "退出", true, None::<&str>)?;
             let menu = MenuBuilder::new(&handle)
@@ -972,10 +1226,7 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| {
                     if event.id() == &show_id {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
+                        show_main(app);
                     } else if event.id() == &quit_id {
                         app.exit(0);
                     }
@@ -987,12 +1238,13 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        if let Some(win) = tray.app_handle().get_webview_window("main") {
+                        let app = tray.app_handle();
+                        if let Some(win) = app.get_webview_window("main") {
                             if win.is_visible().unwrap_or(false) {
+                                WINDOW_SHOWN.store(false, Ordering::Relaxed);
                                 let _ = win.hide();
                             } else {
-                                let _ = win.show();
-                                let _ = win.set_focus();
+                                show_main(app);
                             }
                         }
                     }
@@ -1005,7 +1257,7 @@ pub fn run() {
             set_theme, set_font, set_lang, set_notify, notify_due, set_autostart,
             update_check, update_download, update_status,
             open_url, open_path,
-            attach_file, files_info, open_task_file,
+            attach_file, files_info, open_task_file, open_task_folder,
             win_close, win_pin, win_mini, win_drag, win_show, win_quit, save_bounds,
             dummy
         ])
