@@ -1011,20 +1011,35 @@ fn open_task_folder(payload: Value, state: State<'_, AppState>) -> Value {
     }
 }
 
+// macOS 的透明 WKWebView 从极小尺寸恢复后偶尔不再重绘，界面看起来是空的。
+// 用 1px 尺寸抖动触发 WebView 重新布局，不需要引入任何原生依赖。
+#[cfg(target_os = "macos")]
+fn nudge_webview(win: &WebviewWindow, w: u32, h: u32) {
+    let _ = win.set_size(tauri::PhysicalSize::new(w, h.saturating_sub(1)));
+    let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+}
+#[cfg(not(target_os = "macos"))]
+fn nudge_webview(_win: &WebviewWindow, _w: u32, _h: u32) {}
+
 // 统一唤起入口：还原迷你态尺寸、显示、聚焦，并通知前端切回展开面板。
 fn show_main(app: &AppHandle) {
     WINDOW_SHOWN.store(true, Ordering::Relaxed);
     if let Some(win) = app.get_webview_window("main") {
         let mini_base = MINI_BOUNDS.lock().ok().and_then(|g| if g.active { g.base } else { None });
+        let mut restored: Option<(u32, u32)> = None;
         if let Some((x, y, w, h)) = mini_base {
             if let Ok(mut g) = MINI_BOUNDS.lock() { g.active = false; g.base = None; }
             let _ = win.set_size(tauri::PhysicalSize::new(w, h));
             let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+            restored = Some((w, h));
         }
         let _ = win.show();
         let _ = win.set_focus();
         #[cfg(target_os = "macos")]
         let _ = app.show();
+        if let Some((w, h)) = restored {
+            nudge_webview(&win, w, h);
+        }
         let _ = app.emit("tdlvv-show", ());
     }
 }
@@ -1277,11 +1292,18 @@ pub fn run() {
                     {
                         let app = tray.app_handle();
                         if let Some(win) = app.get_webview_window("main") {
-                            if win.is_visible().unwrap_or(false) {
+                            // 迷你条形态下窗口仍是 visible，只是变矮了。
+                            // 旧逻辑把它当成“可见 → 隐藏”，所以点图标反而把界面藏掉。
+                            // 正确行为：迷你态或已隐藏 → 展开；只有展开态可见时才隐藏。
+                            let mini = MINI_BOUNDS
+                                .lock()
+                                .map(|g| g.active)
+                                .unwrap_or(false);
+                            if mini || !win.is_visible().unwrap_or(false) {
+                                show_main(app);
+                            } else {
                                 WINDOW_SHOWN.store(false, Ordering::Relaxed);
                                 let _ = win.hide();
-                            } else {
-                                show_main(app);
                             }
                         }
                     }

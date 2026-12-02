@@ -15,8 +15,10 @@
 
   const noop = (ok = true) => Promise.resolve({ ok });
 
+  const pixRatio = () => window.devicePixelRatio || 1;
+  const phys = (v) => Math.round((Number(v) || 0) * pixRatio());
   const curBounds = () => {
-    const z = window.devicePixelRatio || 1;
+    const z = pixRatio();
     return {
       x: Math.round((window.screenX || 0) * z),
       y: Math.round((window.screenY || 0) * z),
@@ -81,8 +83,10 @@
 
     pin: (on) => invoke('win_pin', { on }),
     // 把当前窗口数值随命令一起传给后端，避免后端在事件/命令里反向查询窗口。
-    mini: (on, height, topOffset) => invoke('win_mini', { payload: { on, height, topOffset, ...curBounds() } }),
-    miniNow: (on, height, topOffset) => invoke('win_mini', { payload: { on, height, topOffset, ...curBounds() } }),
+    // 前端动画数值是 CSS 像素，而 Tauri 的 set_size/set_position 接收物理像素；
+    // Retina 屏必须在这里换算，否则迷你条被压成一半高度，内容会被裁掉。
+    mini: (on, height, topOffset) => invoke('win_mini', { payload: { on, height: phys(height), topOffset: phys(topOffset), ...curBounds() } }),
+    miniNow: (on, height, topOffset) => invoke('win_mini', { payload: { on, height: phys(height), topOffset: phys(topOffset), ...curBounds() } }),
     miniStep: () => {},
     miniBegin: () => {},
     miniFrame: () => {},

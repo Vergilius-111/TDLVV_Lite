@@ -1718,6 +1718,8 @@ async function init() {
     firstRunHold = false;
     restSuppressUntil = Date.now() + 4000;
     if (miniMode) setMini(false);
+    // 从极小尺寸还原后让 WebView 立刻按新尺寸重排一次，避免内容区仍是空白。
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     setTimeout(focusComposer, 120);
   });
   api.onOpenTask(({ taskId }) => {
