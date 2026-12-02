@@ -74,6 +74,7 @@
       payload: { ...payload, data: Array.from(payload && payload.data ? payload.data : []) }
     }),
     readClipboardFiles: () => Promise.resolve({ ok: true, files: [] }),
+    readClipboardText: () => invoke('read_clipboard_text'),
     openTaskFile: (payload) => invoke('open_task_file', { payload }),
     openTaskFolder: (payload) => invoke('open_task_folder', { payload }),
     filesInfo: () => invoke('files_info'),

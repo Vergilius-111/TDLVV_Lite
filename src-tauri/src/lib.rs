@@ -430,10 +430,28 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
         }
         "deleteTask" => {
             let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            // 手动删除任务时，一并删掉安装目录下该任务的同名文件夹和里面的原始文件。
+            let root = install_root(state);
+            let mut dirs: Vec<PathBuf> = Vec::new();
+            if let Some(t) = tasks.iter().find(|t| t["id"].as_str() == Some(id)) {
+                if let Some(folder) = t["folder"].as_str().filter(|s| !s.is_empty()) {
+                    let candidate = root.join(safe_file_name(folder));
+                    if candidate.starts_with(&root) { dirs.push(candidate); }
+                }
+                // 兼容旧版把附件放在 task-files/<taskId> 的任务
+                if !id.is_empty() {
+                    let legacy = task_files_dir(state).join(safe_file_name(id));
+                    if legacy.exists() { dirs.push(legacy); }
+                }
+            }
             let before = tasks.len();
             tasks.retain(|t| t["id"].as_str() != Some(id));
             if tasks.len() != before {
                 board["rev"] = json!(board["rev"].as_i64().unwrap_or(1) + 1);
+            }
+            for dir in dirs {
+                // 文件夹清理失败不能影响任务本身的删除
+                let _ = fs::remove_dir_all(dir);
             }
             Ok((String::new(), 0))
         }
@@ -1120,6 +1138,48 @@ fn open_path(path: String) -> Value {
 #[tauri::command]
 fn dummy() -> Value { json!({ "ok": true }) }
 
+// 读系统剪贴板文本，作为「拖文本到窗口」的兜底：
+// 微信/QQ 拖文本消息时给 WebView 的 dataTransfer 常是私有格式，getData('text/plain') 读不到，
+// 但这类拖放几乎总会把同一段文本写进系统剪贴板。用 Win32 API 直接读，零依赖。
+#[tauri::command]
+fn read_clipboard_text() -> Value {
+    #[cfg(windows)]
+    {
+        type HGLOBAL = *mut std::ffi::c_void;
+        unsafe extern "system" {
+            fn OpenClipboard(hWndNewOwner: *mut std::ffi::c_void) -> i32;
+            fn CloseClipboard() -> i32;
+            fn GetClipboardData(uFormat: u32) -> HGLOBAL;
+            fn GlobalLock(hMem: HGLOBAL) -> *mut std::ffi::c_void;
+            fn GlobalUnlock(hMem: HGLOBAL) -> i32;
+        }
+        const CF_UNICODETEXT: u32 = 13;
+        unsafe {
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
+                return json!({ "ok": false, "text": "" });
+            }
+            let h = GetClipboardData(CF_UNICODETEXT);
+            if h.is_null() {
+                CloseClipboard();
+                return json!({ "ok": false, "text": "" });
+            }
+            let p = GlobalLock(h) as *const u16;
+            let mut out = String::new();
+            if !p.is_null() {
+                let mut len = 0usize;
+                while *p.add(len) != 0 && len < 2_000_000 { len += 1; }
+                let wide = std::slice::from_raw_parts(p, len);
+                out = String::from_utf16_lossy(wide);
+                GlobalUnlock(h);
+            }
+            CloseClipboard();
+            json!({ "ok": true, "text": out })
+        }
+    }
+    #[cfg(not(windows))]
+    { json!({ "ok": false, "text": "" }) }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let exe_path = std::env::current_exe().unwrap_or_default();
@@ -1236,7 +1296,7 @@ pub fn run() {
             open_url, open_path,
             attach_file, files_info, open_task_file, open_task_folder,
             win_close, win_pin, win_mini, win_drag, win_show, win_quit, save_bounds,
-            dummy
+            read_clipboard_text, dummy
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

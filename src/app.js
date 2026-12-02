@@ -518,7 +518,7 @@ function render() {
   applyTheme();
   if (window.TDLVV_I18N) window.TDLVV_I18N.setLang(S.lang || 'zh');
   el.btnPin.classList.toggle('active', !!S.pin);
-  el.targetChip.textContent = '发布到：我的任务';
+  el.targetChip.textContent = trText('发布到：我的任务');
   renderTasks();
   renderFileChip();
   renderLinkTools();
@@ -660,7 +660,7 @@ function taskRow(t) {
   actions.className = 'taskActions';
   const del = document.createElement('button');
   del.className = 'del';
-  del.textContent = '✕';
+  del.textContent = '🗑️';
   del.title = '删除这条任务';
   del.onclick = (e) => { e.stopPropagation(); deleteTask(t.id); };
   actions.appendChild(del);
@@ -714,7 +714,7 @@ function renderDoneList() {
     row.dataset.id = t.id;
     const c = document.createElement('span');
     c.className = 'dCheck';
-    c.textContent = t.closed ? '×' : '✓';
+    c.textContent = t.closed ? '❌' : '✔️';
     row.appendChild(c);
     const txt = document.createElement('span');
     txt.className = 'dText';
@@ -736,6 +736,19 @@ function renderDoneList() {
 function settledAt(t) { return t.done ? (t.doneAt || 0) : (t.closedAt || 0); }
 
 /* ---------------- 文件附件 ---------------- */
+// 同一文件（同名同大小）重复拖入时只保留一份，避免重复附件。
+function pendingFileKey(name, size) { return `${String(name || '任务文件')}|${Number(size) || 0}`; }
+function addPendingFile(name, data) {
+  const key = pendingFileKey(name, data.length);
+  if (pendingTaskFiles.some((f) => (f.key || pendingFileKey(f.name, f.size)) === key)) {
+    toast('该文件已添加，已跳过重复项');
+    return false;
+  }
+  pendingTaskFiles.push({ id: storeRid(), key, name: String(name || '任务文件'), data, size: data.length });
+  renderFileChip();
+  return true;
+}
+
 function renderFileChip() {
   const has = pendingTaskFiles.length > 0;
   el.linkPathBtn.classList.toggle('on', has);
@@ -749,9 +762,10 @@ function renderFileChip() {
     const item = document.createElement('span');
     item.className = 'fileChipItem';
     const name = document.createElement('span');
+    name.className = 'fileChipName';
     name.textContent = `💻 ${f.name} · ${fmtBytes(f.size)}`;
     const rm = document.createElement('b');
-    rm.textContent = ' ✕';
+    rm.textContent = ' 🗑️';
     item.appendChild(name);
     item.appendChild(rm);
     item.title = `移除 ${f.name}`;
@@ -763,7 +777,7 @@ function renderFileChip() {
     };
     el.fileChip.appendChild(item);
   });
-  el.fileChip.title = '点某个文件上的 ✕ 可移除';
+  el.fileChip.title = '点某个文件上的 🗑️ 可移除';
 }
 
 async function attachPendingFile(file, bytes) {
@@ -778,8 +792,7 @@ async function attachPendingFile(file, bytes) {
   }
   if (!data.length) { toast('文件是空的'); return; }
   if (data.length > 200 * 1024 * 1024) { toast('文件不能超过 200MB'); return; }
-  pendingTaskFiles.push({ id: storeRid(), name, data, size: data.length });
-  renderFileChip();
+  if (!addPendingFile(name, data)) return;
   toast('文件已附加，发布任务时会一起保存');
 }
 
@@ -807,10 +820,9 @@ async function pickAttachFile(file) {
 async function saveAttachFile() {
   if (!attachDraft) return;
   if (attachCtx && attachCtx.mode === 'composer') {
-    pendingTaskFiles.push({ id: storeRid(), name: attachDraft.name, data: attachDraft.data, size: attachDraft.size });
-    renderFileChip();
+    const added = addPendingFile(attachDraft.name, attachDraft.data);
     closeAttachPanel();
-    toast('文件已附加，发布任务时会一起保存');
+    if (added) toast('文件已附加，发布任务时会一起保存');
     return;
   }
   // 已有任务的附件：直接替换第一个 / 追加
@@ -838,7 +850,14 @@ function renderTaskFileBox(t) {
     el.taskFileOpen.disabled = true;
     return;
   }
-  el.taskFileName.textContent = list.map((f) => f.displayName || f.name || '任务文件').join('\n');
+  el.taskFileName.textContent = '';
+  list.forEach((f) => {
+    const item = document.createElement('span');
+    item.className = 'taskFileNameItem';
+    item.textContent = f.displayName || f.name || '任务文件';
+    item.title = item.textContent;
+    el.taskFileName.appendChild(item);
+  });
   el.taskFileHint.textContent = `${isEnglishUI() ? 'Task folder' : '任务文件夹'}：${t.folderPath || t.folder || ''} · ${list.length}`;
   el.taskFileOpen.disabled = false;
 }
@@ -1028,25 +1047,19 @@ function autoGrowTask() {
   ta.style.height = Math.min(160, ta.scrollHeight) + 'px';
 }
 
-async function addTask() {
-  const text = el.newTask.value.trim();
-  if (!text) return;
-  el.newTask.value = '';
-  autoGrowTask();
+// 建一条任务并把 fileArray（{name,data}）作为它的附件保存；返回是否成功
+async function createTaskWith(text, fileArray, opts) {
+  const options = opts || {};
+  const files = fileArray || [];
   const r = await act('addTask', {
     text,
-    dueAt: pendingDueAt,
-    remindHours: pendingRemindHours,
-    linkType: pendingLinkType,
-    linkTarget: pendingLinkTarget,
-    files: pendingTaskFiles.map((f) => ({ name: f.name, data: f.data }))
+    dueAt: options.dueAt || 0,
+    remindHours: options.remindHours || 0,
+    linkType: options.linkType || '',
+    linkTarget: options.linkTarget || '',
+    files: files.map((f) => ({ name: f.name, data: f.data }))
   });
-  if (!r || !r.ok) {
-    el.newTask.value = text;
-    autoGrowTask();
-    toast((r && r.error) || '发布失败');
-    return;
-  }
+  if (!r || !r.ok) { toast((r && r.error) || '发布失败'); return false; }
   let targetId = r.createdId;
   if (!targetId) {
     await refresh();
@@ -1054,18 +1067,46 @@ async function addTask() {
     if (created) targetId = created.id;
   }
   const saved = Number((r && r.filesSaved) || 0);
-  for (let i = saved; i < pendingTaskFiles.length; i++) {
-    const f = pendingTaskFiles[i];
-    const up = await api.attachFile({ taskId: targetId, name: f.name, data: f.data, fileId: f.id, append: i > 0 });
+  for (let i = saved; i < files.length; i++) {
+    const f = files[i];
+    const up = await api.attachFile({ taskId: targetId, name: f.name, data: f.data, fileId: f.id || undefined, append: i > 0 });
     if (!up || !up.ok) toast((up && up.error) || '任务文件保存失败');
+  }
+  await refresh();
+  setTimeout(focusComposer, 60);
+  return true;
+}
+
+async function addTask() {
+  const text = el.newTask.value.trim();
+  if (!text) return;
+  el.newTask.value = '';
+  autoGrowTask();
+  const ok = await createTaskWith(text, pendingTaskFiles, {
+    dueAt: pendingDueAt,
+    remindHours: pendingRemindHours,
+    linkType: pendingLinkType,
+    linkTarget: pendingLinkTarget
+  });
+  if (!ok) {
+    el.newTask.value = text;
+    autoGrowTask();
+    return;
   }
   pendingTaskFiles = [];
   pendingDueAt = 0;
   pendingRemindHours = 0;
   resetPendingLink();
   renderFileChip();
-  await refresh();
-  setTimeout(focusComposer, 60);
+}
+
+// 从外部拖入的文本直接建成任务（微信文本消息等），可同时带附件
+async function addTaskDirect(text, fileArray) {
+  const clean = String(text || '').trim();
+  if (!clean && !(fileArray && fileArray.length)) return;
+  const label = clean || (isEnglishUI() ? 'File' : '文件');
+  const ok = await createTaskWith(label, fileArray || []);
+  if (ok) toast(isEnglishUI() ? 'Task added from dropped content' : '已从拖入内容新建任务');
 }
 
 async function toggleTask(id) {
@@ -1198,13 +1239,59 @@ function bind() {
     } catch (err) { /* 普通文字粘贴照常 */ }
   });
 
-  // 拖文件到窗口任意位置：作为待发布附件，避免浏览器导航白屏
-  document.addEventListener('dragover', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault(); });
-  document.addEventListener('drop', async (e) => {
-    if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
-    if (e.target && e.target.closest && e.target.closest('#attachDrop')) return;
+  // 拖文件 / 拖文本（微信文本消息）到窗口任意位置，避免浏览器导航白屏
+  document.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer) return;
+    // 一律允许 drop：微信/QQ 拖文本消息时 types 可能是私有格式，不能只认 Files/text/plain
     e.preventDefault();
-    for (const f of Array.from(e.dataTransfer.files)) await attachPendingFile(f);
+  });
+  document.addEventListener('drop', async (e) => {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    if (e.target && e.target.closest && e.target.closest('#attachDrop')) return;
+    const types = Array.from(dt.types || []);
+    const files = dt.files ? Array.from(dt.files) : [];
+    e.preventDefault();
+
+    // 读文本：微信/QQ 拖文本消息时 dataTransfer 常是私有格式，标准 text/plain 读不到。
+    // 依次尝试 dataTransfer 各格式 → 系统剪贴板（这类拖放几乎总会把文本写进剪贴板）。
+    let droppedText = '';
+    if (!files.length) {
+      for (const fmt of ['text/plain', 'Text', 'text/unicode', 'text/html']) {
+        try { droppedText = dt.getData(fmt) || ''; } catch (err) { droppedText = ''; }
+        if (fmt === 'text/html' && droppedText) {
+          const div = document.createElement('div');
+          div.innerHTML = droppedText;
+          droppedText = div.textContent || div.innerText || '';
+        }
+        if (droppedText) break;
+      }
+      // 兜底：从系统剪贴板读（微信拖文本消息会把文本写入剪贴板）
+      if (!droppedText && api.readClipboardText) {
+        try {
+          const cr = await api.readClipboardText();
+          if (cr && cr.ok && cr.text) droppedText = cr.text;
+        } catch (err) { /* 读不到就算了 */ }
+      }
+      droppedText = String(droppedText || '').trim();
+      // 诊断：拖入了却读不到文本时提示格式，便于定位微信到底给了什么
+      if (!droppedText && types.length) toast('未识别拖入内容，格式：' + types.join(', '));
+    }
+
+    // 纯文本：直接建成任务
+    if (droppedText && !files.length) { await addTaskDirect(droppedText, []); return; }
+
+    // 有文件：读成字节
+    const fileArray = [];
+    for (const f of files) {
+      try {
+        const data = new Uint8Array(await f.arrayBuffer());
+        if (data.length) fileArray.push({ name: f.name, data });
+      } catch (err) { /* 跳过读不出的文件 */ }
+    }
+    // 文本 + 文件：一次建成带附件的任务；只有文件：作为待发布附件
+    if (droppedText && fileArray.length) { await addTaskDirect(droppedText, fileArray); return; }
+    for (const f of fileArray) await addPendingFile(f.name, f.data);
   });
 
   el.dueBtn.onclick = () => openDueSheet('new');

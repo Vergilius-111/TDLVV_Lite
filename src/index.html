@@ -10,25 +10,19 @@
   <div class="app theme-light" id="app" data-theme="light">
     <header class="bar">
       <div class="ctrls">
-        <button class="ico miniNowBtn" id="btnMiniNow" title="马上收成迷你条" aria-label="马上收成迷你条">
-          <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 15h16" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"/>
-            <path d="M8 10l4-4 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".75"/>
-          </svg>
-        </button>
+        <button class="ico miniNowBtn" id="btnMiniNow" title="马上收成迷你条" aria-label="马上收成迷你条">➖</button>
         <button class="ico pinBtn" id="btnPin" title="固定在桌面最上层">📌</button>
-        <button class="ico" id="btnSettings" title="个人设置">⚙</button>
-        <button class="ico close" id="btnClose" title="关闭">✕</button>
+        <button class="ico" id="btnSettings" title="个人设置">🔧</button>
+        <button class="ico close" id="btnClose" title="关闭">❌</button>
       </div>
     </header>
 
     <main class="tasks" id="tasks"></main>
 
     <button class="doneBar" id="doneBar">
-      <span class="checkIco">✓</span>
+      <span class="checkIco">✔️</span>
       <span>已完成</span>
       <span class="count" id="doneCount">0</span>
-      <span class="doneArrow">›</span>
     </button>
 
     <footer class="addBar" id="addBar">
@@ -40,7 +34,7 @@
       <div class="linkEditor hidden" id="linkEditor">
         <div class="linkEditorHead">
           <span id="linkEditorTitle">网页链接</span>
-          <button class="linkEditorClose" id="linkEditorClose" title="关闭">✕</button>
+          <button class="linkEditorClose" id="linkEditorClose" title="关闭">❌</button>
         </div>
         <div class="linkEditorRow">
           <input id="linkInput" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="https://example.com">
@@ -54,7 +48,7 @@
       </div>
       <div class="composerFooter">
         <div class="composerTools">
-          <button class="addTaskBtn" id="btnAddTask" title="新增任务（Enter 发布，Shift+Enter / Ctrl+Enter 换行）" aria-label="新增任务">＋</button>
+          <button class="addTaskBtn" id="btnAddTask" title="新增任务（Enter 发布，Shift+Enter / Ctrl+Enter 换行）" aria-label="新增任务">➕</button>
           <button class="linkBtn" id="linkUrlBtn" title="添加网页链接" aria-label="添加网页链接"><span class="linkIco">🌐</span></button>
           <button class="linkBtn" id="linkPathBtn" title="添加任务文件（可粘贴/拖动/选择）" aria-label="添加任务文件"><span class="linkIco">💻</span></button>
         </div>
@@ -64,12 +58,12 @@
     <!-- 已完成 -->
     <div class="overlay hidden" id="donePanel">
       <div class="card doneCard">
-        <button class="cardClose" id="doneClose">✕</button>
+        <button class="cardClose" id="doneClose">❌</button>
         <h2>已完成 <span class="count" id="doneTotal">0</span></h2>
         <div class="searchWrap">
-          <span class="searchIco">⌕</span>
+          <span class="searchIco">🔍</span>
           <input id="doneSearch" placeholder="搜任务内容" autocomplete="off" />
-          <button class="clearSearch hidden" id="clearSearch">✕</button>
+          <button class="clearSearch hidden" id="clearSearch">❌</button>
         </div>
         <div class="doneAll" id="doneAll"></div>
         <p class="tips">按完成时间倒序；双击一条可恢复成未完成。</p>
@@ -79,7 +73,7 @@
     <!-- 任务文件 -->
     <div class="overlay hidden" id="attachPanel">
       <div class="card attachCard">
-        <button class="cardClose" id="attachClose">✕</button>
+        <button class="cardClose" id="attachClose">❌</button>
         <h2 id="attachTitle">任务文件</h2>
         <p class="sub" id="attachSub">把文件拖进来，或点击选择</p>
         <div class="attachDrop" id="attachDrop">
@@ -100,7 +94,7 @@
     <!-- 任务编辑 -->
     <div class="overlay hidden" id="taskEditPanel">
       <div class="card editCard" id="taskEditCard">
-        <button class="cardClose" id="taskEditClose">✕</button>
+        <button class="cardClose" id="taskEditClose">❌</button>
         <h2 id="taskEditTitle">编辑任务</h2>
       <textarea id="taskEditText" rows="4" maxlength="2000" autocomplete="off"></textarea>
       <button class="ghost editDueBtn" id="taskEditDueBtn" type="button">⏰ 截止 / 提醒：未设置</button>
@@ -134,7 +128,7 @@
     <!-- 截止 / 提醒 -->
     <div class="overlay hidden" id="duePanel">
       <div class="card dueCard" id="dueCard">
-        <button class="cardClose" id="dueClose">✕</button>
+        <button class="cardClose" id="dueClose">❌</button>
         <h2>截止时间与提醒</h2>
         <div id="dueMain">
           <div class="dueField">
@@ -182,7 +176,7 @@
     <!-- 设置 -->
     <div class="overlay hidden" id="settingsPanel">
       <div class="card settingsCard">
-        <button class="cardClose" id="settingsClose">✕</button>
+        <button class="cardClose" id="settingsClose">❌</button>
         <h2>个人设置</h2>
         <div class="setRow"><span>外观</span><div class="seg" id="themeSeg"><button data-v="system">跟随系统</button><button data-v="light">浅色</button><button data-v="dark">深色</button></div></div>
         <div class="setRow"><span>字号</span><div class="seg" id="fontSeg"><button data-v="s">小</button><button data-v="m">中</button><button data-v="l">大</button></div></div>
@@ -201,7 +195,7 @@
     <!-- 检查更新 -->
     <div class="overlay hidden" id="updatePanel">
       <div class="card updateCard">
-        <button class="cardClose" id="updateClose">✕</button>
+        <button class="cardClose" id="updateClose">❌</button>
         <h2>检查更新</h2>
         <p class="updateLine" id="updateLine"></p>
         <ul class="updateNotes" id="updateNotes"></ul>

@@ -451,7 +451,6 @@ button, input, textarea, select { font-family: inherit; }
 }
 .doneBar:hover { background: var(--btn-hover); }
 .doneBar .checkIco { color: var(--ok); font-size: 10.5px; }
-.doneBar .doneArrow { margin-left: auto; font-size: 10px; color: var(--muted); }
 .doneBar .count {
   font-size: 10px;
   background: var(--btn-hover);
@@ -547,7 +546,7 @@ button, input, textarea, select { font-family: inherit; }
 /* 文件拖进窗口时的落点提示：松手即附加到待发布任务 */
 .addBar.dropActive { outline: 2px dashed var(--accent); outline-offset: -4px; background: rgba(184, 145, 42, 0.12); }
 
-.composerTop { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; min-width: 0; flex-wrap: nowrap; }
+.composerTop { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; min-width: 0; flex-wrap: wrap; }
 .targetLabel {
   flex: 0 1 auto;
   min-width: 0;
@@ -621,7 +620,7 @@ button, input, textarea, select { font-family: inherit; }
   border-radius: 6px;
   background: transparent;
   color: var(--accent);
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
@@ -632,7 +631,6 @@ button, input, textarea, select { font-family: inherit; }
 .addTaskBtn:hover { background: rgba(184, 145, 42, 0.12); }
 /* 「马上收成迷你条」现在位于右上角 .ctrls，尺寸与 hover 由 .ico 提供 */
 .miniNowBtn { color: var(--muted); }
-.miniNowBtn svg { display: block; }
 .composerTools {
   flex: 0 0 auto;
   display: flex;
@@ -1566,6 +1564,8 @@ button, input, textarea, select { font-family: inherit; }
 }
 .wheelItem.on { color: var(--ink); opacity: 1; transform: scale(1.04); font-weight: 700; }
 .pickerBtns { margin-top: 2px; }
+/* 日历底部操作区与「返回/确定」拉开距离 */
+#dueCard > .rowBtns { margin-top: 12px; }
 
 .remindBox { display: block; margin-bottom: 2px; }
 .remindList {
@@ -1955,8 +1955,8 @@ textarea#noticeText, textarea#taskEditText {
   user-select: text;
 }
 textarea#noticeText:focus, textarea#taskEditText:focus { border-color: transparent; box-shadow: none; }
-.taskEditFoot { gap: 8px; }
-.taskEditFoot .ghost, .taskEditFoot .primary { flex: 1 1 0; }
+.taskEditFoot, .editFoot { gap: 8px; margin-top: 10px; }
+.taskEditFoot .ghost, .taskEditFoot .primary, .editFoot .ghost, .editFoot .primary { flex: 1 1 0; }
 .taskEditLinkBlock {
   flex: 0 0 auto;
   margin-top: 7px;
@@ -2017,6 +2017,9 @@ textarea#noticeText:focus, textarea#taskEditText:focus { border-color: transpare
   font-size: 11px;
 }
 #taskEditLinkInput:focus { border-color: var(--accent); }
+/* 编辑面板内链接区文字统一到 11px，与整个面板一致 */
+.editCard .linkEditorHint, #taskEditLinkStatus,
+#taskEditLinkClear, #taskEditLinkOk { font-size: 11px; }
 .taskEditLinkRow .primary {
   width: auto;
   flex: 0 0 auto;
@@ -2030,17 +2033,22 @@ body.mini .noticeBar { display: none !important; }
 
 
 /* 任务文件 / 模板 / 完成提交 */
+/* 附件名称占满整行；容器高度随文件数自动向上撑开，不覆盖输入框 */
 .fileChip {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
-  flex: 0 1 auto; min-width: 0; max-height: 72px; overflow-y: auto;
+  display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px;
+  flex: 1 1 100%; order: 3; min-width: 0;
+  height: auto; min-height: 21px; max-height: none;
+  white-space: normal; overflow: visible;
+  padding: 4px 6px; border-radius: 8px;
+  background: var(--btn); border: 1px solid var(--edge);
 }
 .fileChipItem {
   display: inline-flex; align-items: center; gap: 3px;
-  max-width: 220px; padding: 1px 6px; border-radius: 8px;
+  max-width: 100%; padding: 1px 6px; border-radius: 8px;
   background: var(--btn); border: 1px solid var(--edge);
   font-size: 11px; line-height: 1.5;
 }
-.fileChipName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fileChipName { overflow: visible; text-overflow: clip; white-space: normal; word-break: break-all; }
 .fileChipItem b { font-weight: 700; color: var(--ink-2); cursor: pointer; }
 .fileChipItem:hover b { color: var(--accent); }
 .taskSubmitRow { margin-top: 7px; }
@@ -2100,10 +2108,18 @@ body.mini .noticeBar { display: none !important; }
 .ghostFile:hover { opacity: 1; }
 .taskFieldsBox .taskFieldLine { border: 0; background: none; padding: 0; }
 
-.taskFileBox { flex: 0 0 auto; margin-top: 8px; padding: 7px 9px; border: 1px solid var(--edge); border-radius: 8px; background: var(--btn); }
+.taskFileBox { flex: 0 0 auto; margin-top: 8px; padding: 8px 9px; border: 1px solid var(--edge); border-radius: 8px; background: var(--btn); font-size: 11px; }
+.taskFileHead { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; font-size: 11px; }
+.taskFileHead b { font-size: 11px; }
+.taskFileHead .muted { font-size: 11px; line-height: 1.5; word-break: break-all; }
 .taskFileRow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 10px; }
 .taskFileRow b { flex: 1 1 100%; color: var(--ink-2); font-weight: 500; word-break: break-all; }
 .taskFileBox .tips { margin: 4px 0 0; }
+.taskFileNames { display: flex; flex-wrap: wrap; gap: 3px 8px; margin-top: 6px; font-size: 11px; color: var(--ink-2); line-height: 1.6; }
+.taskFileNameItem { max-width: 100%; padding: 2px 6px; border: 1px solid var(--edge); border-radius: 6px; background: var(--paper); word-break: break-all; font-size: 11px; }
+/* 三个附件按钮平分宽度、允许换行，避免“打开任务文件夹”突出边界 */
+.taskFileBox .rowBtns { flex-wrap: wrap; margin-top: 8px; }
+.taskFileBox .rowBtns .ghost { flex: 1 1 0; min-width: 0; height: 30px; padding: 0 5px; white-space: normal; text-align: center; }
 .memberFiles { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .memberFiles .memberFileBtn {
   border: 1px solid var(--edge); border-radius: 6px; background: var(--paper);
@@ -2112,3 +2128,21 @@ body.mini .noticeBar { display: none !important; }
 }
 .memberFiles .memberFileBtn:hover { border-color: var(--accent); color: var(--accent); }
 .memberFiles .memberFileEmpty { font-size: 10px; color: var(--ink-2); }
+
+/* Emoji 图标按钮：统一字体回退与尺寸，避免彩色 Emoji 撑破小按钮 */
+.cardClose,
+.linkEditorClose,
+.clearSearch,
+.taskActions .del,
+.del,
+.dCheck {
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+}
+.cardClose { font-size: 11.5px; }
+.linkEditorClose { font-size: 12px; }
+.clearSearch { font-size: 11px; }
+.taskActions .del { font-size: 11px; }
+.del { font-size: 11px; }
+.dCheck { font-size: 11px; }
+/* ‹ › 是普通文本箭头，放大到与按钮相称的字号 */
+.dateNavBtn { font-size: 20px; line-height: 1; }
