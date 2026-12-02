@@ -1165,7 +1165,13 @@ pub fn run() {
         .join("tdlvv-lite-state.json");
     #[cfg(not(target_os = "macos"))]
     let data_path = exe_dir.join("tdlvv-lite-state.json");
-    let first_run = !data_path.exists();
+    // 全新安装，或覆盖安装后 uninstall.exe 比 state 新（说明刚装/升级过），都直接弹主面板。
+    let installed_at = data_path.parent()
+        .and_then(|d| fs::metadata(d.join("uninstall.exe")).ok())
+        .and_then(|m| m.modified().ok());
+    let state_at = fs::metadata(&data_path).ok().and_then(|m| m.modified().ok());
+    let first_run = !data_path.exists()
+        || matches!((installed_at, state_at), (Some(i), Some(s)) if i > s);
     // 第二次点击桌面图标：写唤起请求后退出，由已运行的实例打开主面板。
     let (_instance_lock, already_running) = acquire_instance_lock(&instance_lock_path(&data_path));
     if already_running {
@@ -1206,7 +1212,9 @@ pub fn run() {
                 thread::sleep(Duration::from_millis(400));
                 if fs::read_to_string(&poll_path).map(|s| !s.is_empty()).unwrap_or(false) {
                     let _ = fs::write(&poll_path, b"");
-                    show_main(&poll_handle);
+                    // 窗口 API 只能在主线程调用；后台线程直接操作 WebView 会崩溃。
+                    let h = poll_handle.clone();
+                    let _ = h.run_on_main_thread(move || show_main(&h));
                 }
             });
             let show_item = MenuItem::new(&handle, "显示面板", true, None::<&str>)?;
