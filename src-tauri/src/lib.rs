@@ -65,10 +65,6 @@ fn rid() -> String {
 // 单实例：用本机回环端口占用判定，Windows/macOS 都可靠且零外部依赖。
 const SINGLE_INSTANCE_PORT: u16 = 9647;
 
-fn instance_lock_path(data_path: &PathBuf) -> PathBuf {
-    runtime_file(data_path, "tdlvv-lite-instance.lock")
-}
-
 fn show_request_path(data_path: &PathBuf) -> PathBuf {
     runtime_file(data_path, "tdlvv-lite-show.request")
 }
