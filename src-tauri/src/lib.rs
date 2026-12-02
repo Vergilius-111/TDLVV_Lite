@@ -1214,7 +1214,8 @@ pub fn run() {
                     let _ = fs::write(&poll_path, b"");
                     // 窗口 API 只能在主线程调用；后台线程直接操作 WebView 会崩溃。
                     let h = poll_handle.clone();
-                    let _ = h.run_on_main_thread(move || show_main(&h));
+                    let main_h = h.clone();
+                    let _ = h.run_on_main_thread(move || show_main(&main_h));
                 }
             });
             let show_item = MenuItem::new(&handle, "显示面板", true, None::<&str>)?;
