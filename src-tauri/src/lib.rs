@@ -290,7 +290,7 @@ fn write_window_bounds(data_path: &PathBuf, x: i32, y: i32, w: u32, h: u32) {
 // 由渲染层在 resize 事件里把新尺寸传进来写盘。绝不在窗口事件回调里
 // 调用 outer_position()/outer_size()：那些方法会切回主线程等待，死锁。
 #[tauri::command]
-fn save_bounds(payload: Value, state: State<'_, AppState>) {
+fn save_bounds(window: WebviewWindow, payload: Value, state: State<'_, AppState>) {
     // 迷你态的尺寸是临时的，不要覆盖展开态记忆。
     if MINI_BOUNDS
         .lock()
@@ -299,10 +299,19 @@ fn save_bounds(payload: Value, state: State<'_, AppState>) {
     {
         return;
     }
+    // macOS 透明无边框窗口里 window.screenX/screenY 不可靠（实测返回 0 和屏幕底部），
+    // 不能拿它当绝对坐标。直接向窗口对象查询真实位置与尺寸。
     let num = |k: &str| payload.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let w = num("w").max(340.0) as u32;
-    let h = num("h").max(460.0) as u32;
-    write_window_bounds(&state.data_path, num("x") as i32, num("y") as i32, w, h);
+    let (x, y, w, h) = match (window.outer_position(), window.inner_size()) {
+        (Ok(p), Ok(s)) => (p.x, p.y, s.width, s.height),
+        _ => (
+            num("x") as i32,
+            num("y") as i32,
+            num("w").max(340.0) as u32,
+            num("h").max(460.0) as u32,
+        ),
+    };
+    write_window_bounds(&state.data_path, x, y, w.max(340), h.max(460));
 }
 
 fn tasks_mut(board: &mut Value) -> &mut Vec<Value> {
@@ -1084,12 +1093,18 @@ fn win_mini(window: WebviewWindow, payload: Value) {
     };
     if on {
         if !guard.active {
-            // 用渲染层传来的当前边界，不调用 outer_position()/outer_size()。
+            // 必须读窗口的真实坐标：前端 window.screenX/screenY 在 macOS 透明窗口上
+            // 会返回 0 / 屏幕底部，用它 base 会把窗口挪出屏幕，看起来就是“界面没了”。
             let num = |k: &str| payload.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let x = num("x") as i32;
-            let y = num("y") as i32;
-            let w = num("w").max(340.0) as u32;
-            let bh = num("h").max(460.0) as u32;
+            let (x, y, w, bh) = match (window.outer_position(), window.inner_size()) {
+                (Ok(p), Ok(s)) => (p.x, p.y, s.width, s.height),
+                _ => (
+                    num("x") as i32,
+                    num("y") as i32,
+                    num("w").max(340.0) as u32,
+                    num("h").max(460.0) as u32,
+                ),
+            };
             guard.base = Some((x, y, w, bh));
             guard.active = true;
         }
