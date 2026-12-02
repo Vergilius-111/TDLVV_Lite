@@ -1,6 +1,6 @@
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::fs::OpenOptions;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -62,62 +62,32 @@ fn rid() -> String {
     out
 }
 
-// 单实例锁与唤起请求放在可写目录：优先数据目录，安装目录只读时退回系统临时目录。
-fn runtime_dir(data_path: &PathBuf) -> PathBuf {
-    let dir = data_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
-    let probe = dir.join(".tdlvv-lite-write-test");
-    if fs::write(&probe, b"").is_ok() {
-        let _ = fs::remove_file(&probe);
-        return dir;
-    }
-    let fallback = std::env::temp_dir().join("tdlvv-lite");
-    let _ = fs::create_dir_all(&fallback);
-    fallback
-}
+// 单实例：用本机回环端口占用判定，Windows/macOS 都可靠且零外部依赖。
+const SINGLE_INSTANCE_PORT: u16 = 9647;
 
 fn instance_lock_path(data_path: &PathBuf) -> PathBuf {
-    runtime_dir(data_path).join("tdlvv-lite-instance.lock")
+    runtime_file(data_path, "tdlvv-lite-instance.lock")
 }
 
 fn show_request_path(data_path: &PathBuf) -> PathBuf {
-    runtime_dir(data_path).join("tdlvv-lite-show.request")
+    runtime_file(data_path, "tdlvv-lite-show.request")
 }
 
-// 返回 (锁文件守卫, 是否已有实例)。拿不到锁文件本身时按单实例继续，避免只读目录把程序挡在门外。
-#[cfg(windows)]
-fn acquire_instance_lock(path: &PathBuf) -> (Option<fs::File>, bool) {
-    use std::os::windows::io::AsRawHandle;
-    type Handle = *mut std::ffi::c_void;
-    unsafe extern "system" {
-        fn LockFileEx(h_file: Handle, flags: u32, reserved: u32, low: u32, high: u32, overlapped: *mut std::ffi::c_void) -> i32;
+fn runtime_file(data_path: &PathBuf, name: &str) -> PathBuf {
+    let dir = data_path.parent().unwrap_or_else(|| Path::new("."));
+    let probe = dir.join(".tdlvv-lite-write-test");
+    if fs::write(&probe, b"").is_ok() {
+        let _ = fs::remove_file(&probe);
+        return dir.join(name);
     }
-    const FAIL_IMMEDIATELY: u32 = 0x1;
-    const EXCLUSIVE: u32 = 0x2;
-    let file = match OpenOptions::new().create(true).read(true).write(true).open(path) {
-        Ok(f) => f,
-        Err(_) => return (None, false),
-    };
-    let ok = unsafe {
-        LockFileEx(file.as_raw_handle() as Handle, FAIL_IMMEDIATELY | EXCLUSIVE, 0, 1, 0, std::ptr::null_mut())
-    };
-    if ok == 0 { (None, true) } else { (Some(file), false) }
+    let fallback = std::env::temp_dir().join("tdlvv-lite");
+    let _ = fs::create_dir_all(&fallback);
+    fallback.join(name)
 }
 
-#[cfg(unix)]
-fn acquire_instance_lock(path: &PathBuf) -> (Option<fs::File>, bool) {
-    use std::os::unix::io::AsRawFd;
-    unsafe extern "C" { fn flock(fd: i32, operation: i32) -> i32; }
-    const LOCK_EX: i32 = 2;
-    const LOCK_NB: i32 = 4;
-    let file = match OpenOptions::new().create(true).read(true).write(true).open(path) {
-        Ok(f) => f,
-        Err(_) => return (None, false),
-    };
-    if unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } == 0 {
-        (Some(file), false)
-    } else {
-        (None, true)
-    }
+// 返回 Some(listener) 表示拿到单实例锁；None 表示已有实例在运行。
+fn acquire_instance_lock() -> Option<TcpListener> {
+    TcpListener::bind(("127.0.0.1", SINGLE_INSTANCE_PORT)).ok()
 }
 
 fn request_show(data_path: &PathBuf) {
@@ -1173,11 +1143,13 @@ pub fn run() {
     let first_run = !data_path.exists()
         || matches!((installed_at, state_at), (Some(i), Some(s)) if i > s);
     // 第二次点击桌面图标：写唤起请求后退出，由已运行的实例打开主面板。
-    let (_instance_lock, already_running) = acquire_instance_lock(&instance_lock_path(&data_path));
-    if already_running {
-        request_show(&data_path);
-        std::process::exit(0);
-    }
+    let _instance_lock = match acquire_instance_lock() {
+        Some(listener) => listener,
+        None => {
+            request_show(&data_path);
+            std::process::exit(0);
+        }
+    };
     let board = load_board(&data_path);
     let prefs = load_prefs(&data_path);
 
