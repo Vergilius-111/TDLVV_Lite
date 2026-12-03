@@ -846,8 +846,10 @@ function renderTaskFileBox(t) {
   const list = filesOf(t);
   if (!list.length) {
     el.taskFileName.textContent = '还没有附件';
-    el.taskFileHint.textContent = t.folderPath ? `${isEnglishUI() ? 'Task folder' : '任务文件夹'}：${t.folderPath}` : '';
+    // 无附件任务不再建文件夹；旧数据可能残留 folderPath，这里不再显示。
+    el.taskFileHint.textContent = '';
     el.taskFileOpen.disabled = true;
+    el.taskFileFolder.disabled = true;
     return;
   }
   el.taskFileName.textContent = '';
@@ -860,6 +862,7 @@ function renderTaskFileBox(t) {
   });
   el.taskFileHint.textContent = `${isEnglishUI() ? 'Task folder' : '任务文件夹'}：${t.folderPath || t.folder || ''} · ${list.length}`;
   el.taskFileOpen.disabled = false;
+  el.taskFileFolder.disabled = false;
 }
 
 /* ---------------- 截止面板（精简：日期输入 + 提醒列表） ---------------- */

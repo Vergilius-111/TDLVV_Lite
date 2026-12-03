@@ -588,7 +588,9 @@
     '任务内容不能为空': 'Task text cannot be empty',
     'TDLVV · 截止提醒': 'TDLVV · due reminder',
     '文件': 'File',
-    '已从拖入内容新建任务': 'Task added from dropped content'
+    '已从拖入内容新建任务': 'Task added from dropped content',
+    '这条任务没有附件，没有对应的文件夹': 'This task has no attachments, so there is no folder for it',
+    '任务文件夹不存在': 'Task folder does not exist'
   };
 
   const RULES = [

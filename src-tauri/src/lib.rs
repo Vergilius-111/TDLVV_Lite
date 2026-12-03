@@ -346,15 +346,9 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
             let text = p.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
             if text.is_empty() { return Ok((String::new(), 0)); }
             let id = rid();
-            // 每个任务在安装根目录建一个与任务同名的文件夹，原始文件按原文件名存进去。
-            let root = install_root(state);
-            let base: String = safe_file_name(text).chars().take(80).collect();
-            let base = if base.is_empty() { "任务".to_string() } else { base };
-            let folder = unique_name(&root, &base);
-            let folder_path = root.join(&folder);
-            let _ = fs::create_dir_all(&folder_path);
-            let mut saved = 0usize;
-            let mut metas = Vec::new();
+            // 只在该任务确实带附件时才按任务名建文件夹；无附件任务不再创建空文件夹。
+            // 先收集有效附件（空文件/超大文件直接跳过），据此判断是否需要建文件夹。
+            let mut valid_files: Vec<(String, Vec<u8>)> = Vec::new();
             if let Some(arr) = p.get("files").and_then(|v| v.as_array()) {
                 for f in arr {
                     let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("任务文件").to_string();
@@ -362,10 +356,30 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
                         .map(|a| a.iter().filter_map(|v| v.as_u64().map(|x| x as u8)).collect())
                         .unwrap_or_default();
                     if bytes.is_empty() || bytes.len() > 200 * 1024 * 1024 { continue; }
-                    let stored_name = unique_name(&folder_path, &name);
-                    if fs::write(folder_path.join(&stored_name), &bytes).is_err() { continue; }
-                    metas.push(file_meta(state, &folder, &name, &stored_name, bytes.len(), 1));
-                    saved += 1;
+                    valid_files.push((name, bytes));
+                }
+            }
+            let mut saved = 0usize;
+            let mut metas = Vec::new();
+            let mut folder = String::new();
+            let mut folder_path_display = String::new();
+            if !valid_files.is_empty() {
+                let root = install_root(state);
+                let base: String = safe_file_name(text).chars().take(80).collect();
+                let base = if base.is_empty() { "任务".to_string() } else { base };
+                folder = unique_name(&root, &base);
+                let folder_path = root.join(&folder);
+                if fs::create_dir_all(&folder_path).is_ok() {
+                    folder_path_display = folder_path.to_string_lossy().to_string();
+                    for (name, bytes) in &valid_files {
+                        let stored_name = unique_name(&folder_path, name);
+                        if fs::write(folder_path.join(&stored_name), bytes).is_err() { continue; }
+                        metas.push(file_meta(state, &folder, name, &stored_name, bytes.len(), 1));
+                        saved += 1;
+                    }
+                } else {
+                    // 建文件夹失败则退回无附件状态，避免留下指向不存在目录的元数据
+                    folder.clear();
                 }
             }
             let due_at = p.get("dueAt").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -385,7 +399,7 @@ fn apply_action(app: &AppHandle, state: &AppState, typ: &str, p: &Value) -> Resu
             } else { 0 }));
             t.insert("creatorId".into(), json!("me"));
             t.insert("folder".into(), json!(folder));
-            t.insert("folderPath".into(), json!(folder_path.to_string_lossy().to_string()));
+            t.insert("folderPath".into(), json!(folder_path_display));
             t.insert("files".into(), json!(metas));
             t.insert("file".into(), metas.first().cloned().unwrap_or(Value::Null));
             t.insert("personalDoneBy".into(), json!({}));
@@ -1009,11 +1023,14 @@ fn open_task_folder(payload: Value, state: State<'_, AppState>) -> Value {
     let task = match task { Some(t) => t, None => return json!({ "ok": false, "error": "任务不存在" }) };
     let root = install_root(&state);
     let folder = task["folder"].as_str().unwrap_or("");
-    let path = if folder.is_empty() {
-        let text = task["text"].as_str().unwrap_or("任务");
-        root.join(safe_file_name(text).chars().take(80).collect::<String>())
-    } else { root.join(folder) };
-    if !path.exists() { let _ = fs::create_dir_all(&path); }
+    // 无附件任务没有任务文件夹，不再凭空创建空文件夹。
+    if folder.is_empty() {
+        return json!({ "ok": false, "error": "这条任务没有附件，没有对应的文件夹" });
+    }
+    let path = root.join(folder);
+    if !path.exists() {
+        return json!({ "ok": false, "error": "任务文件夹不存在" });
+    }
     match open_with_default(&path) {
         Ok(()) => json!({ "ok": true, "path": path.to_string_lossy().to_string() }),
         Err(e) => json!({ "ok": false, "error": e }),
