@@ -34,6 +34,7 @@ struct UpdateState {
     active: bool,
     done: bool,
     path: String,
+    asset_name: String,
     received: u64,
     total: u64,
     error: String,
@@ -641,7 +642,7 @@ fn pick_release_asset(release: &Value) -> Value {
     let mut picked: Option<&Value> = None;
     // 只认极简版安装包：不能因为仓库里有团队版 setup.exe 就误下载成团队版
     let is_mac = cfg!(target_os = "macos");
-    for pass in 0..4 {
+    for pass in 0..3 {
         for a in &assets {
             let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
             let ok = if is_mac {
@@ -650,10 +651,10 @@ fn pick_release_asset(release: &Value) -> Value {
                     _ => name.contains("lite") && (name.ends_with(".zip") || name.ends_with(".dmg")),
                 }
             } else {
+                // Windows 绝不选 mac 的 zip：某版只发 mac 包时宁可提示"暂无发布包"，也不能下载错平台
                 match pass {
                     0 | 1 => name.contains("tauri") && name.contains("lite") && name.ends_with(".exe"),
-                    2 => name.contains("lite") && name.ends_with(".exe"),
-                    _ => name.contains("tauri") && name.contains("lite") && name.ends_with(".zip"),
+                    _ => name.contains("lite") && name.ends_with(".exe"),
                 }
             };
             if ok { picked = Some(*a); break; }
@@ -723,7 +724,17 @@ fn update_download(url: String, name: String, total: u64) -> Value {
         '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
         _ => c,
     }).collect();
-    let name = if clean.ends_with(".exe") { clean } else { format!("{}.exe", clean) };
+    // 按当前平台校验安装包类型，绝不把 mac 的 zip 改名成 .exe 下载
+    let lower = clean.to_lowercase();
+    let platform_ok = if cfg!(target_os = "windows") {
+        lower.ends_with(".exe")
+    } else {
+        lower.ends_with(".zip") || lower.ends_with(".dmg")
+    };
+    if !platform_ok {
+        return json!({ "ok": false, "error": format!("安装包与当前系统不匹配：{}", clean) });
+    }
+    let name = clean;
     let dir = std::env::var("USERPROFILE")
         .map(|p| PathBuf::from(p).join("Downloads"))
         .unwrap_or_else(|_| std::env::temp_dir());
@@ -733,6 +744,7 @@ fn update_download(url: String, name: String, total: u64) -> Value {
     if let Ok(mut st) = UPDATE_STATE.lock() {
         *st = Some(UpdateState {
             active: true, done: false, path: dest_str.clone(),
+            asset_name: name.clone(),
             received: 0, total, error: String::new(),
         });
     }
@@ -793,6 +805,7 @@ fn update_status() -> Value {
         Ok(st) => match st.as_ref() {
             Some(s) => json!({
                 "active": s.active, "done": s.done, "path": s.path,
+                "asset_name": s.asset_name,
                 "received": s.received, "total": s.total, "error": s.error
             }),
             None => json!({ "active": false, "done": false, "path": "", "received": 0, "total": 0, "error": "" }),

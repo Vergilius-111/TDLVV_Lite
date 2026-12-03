@@ -1597,8 +1597,10 @@ async function doCheckUpdate() {
   let r;
   try {
     const prev = await api.updateStatus();
-    if (prev && prev.done && prev.path) updateSavedPath = prev.path;
     r = await api.checkUpdate();
+    // 上次下载的包必须和当前最新版本资产同名才复用；否则是旧版遗留（例如误下的 mac 包），忽略它
+    const sameAsset = prev && prev.done && prev.path && prev.asset_name && r.asset && prev.asset_name === r.asset.name;
+    updateSavedPath = sameAsset ? prev.path : '';
   }
   catch (e) { r = { ok: false, error: e && e.message }; }
   if (!r || !r.ok) {
