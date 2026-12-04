@@ -1409,7 +1409,17 @@ function bind() {
   el.themeSeg.onclick = async (e) => { const b = e.target.closest('button'); if (b) { await api.setTheme(b.dataset.v); await refresh(); } };
   el.fontSeg.onclick = async (e) => { const b = e.target.closest('button'); if (b) { await api.setFont(b.dataset.v); await refresh(); } };
   el.langSeg.onclick = async (e) => { const b = e.target.closest('button'); if (b) { await api.setLang(b.dataset.v); await refresh(); } };
-  el.autoStartChk.onchange = async () => { await api.setAutoStart(el.autoStartChk.checked); await refresh(); };
+  el.autoStartChk.onchange = async () => {
+    const want = el.autoStartChk.checked;
+    const r = await api.setAutoStart(want);
+    if (r && r.ok === false) {
+      el.autoStartChk.checked = !want;
+      toast(r.error || trText('设置开机自启失败'));
+      return;
+    }
+    toast(want ? trText('已设置开机自动启动') : trText('已关闭开机自动启动'));
+    await refresh();
+  };
   el.notifyDueChk.onchange = async () => { await api.setNotify(el.notifyDueChk.checked); await refresh(); };
   el.exportDataBtn.onclick = async () => {
     const r = await api.exportData(S.lang || 'zh');

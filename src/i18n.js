@@ -332,6 +332,7 @@
     '昨天': 'Yesterday',
     '已设置开机自动启动': 'Launch at login enabled',
     '已关闭开机自动启动': 'Launch at login disabled',
+    '设置开机自启失败': 'Could not set launch at login',
     '已开启新任务系统通知': 'New-task notifications enabled',
     '已关闭新任务系统通知': 'New-task notifications disabled',
     '已开启截止 / 提醒通知': 'Due / reminder notifications enabled',

@@ -814,11 +814,82 @@ fn update_status() -> Value {
     }
 }
 
+// 开机自启：Windows 写 HKCU\...\Run 注册表项，macOS 写 ~/Library/LaunchAgents plist。
+// 零依赖，沿用项目里 Win32 FFI 的写法；返回值带 ok/error 供前端提示。
+#[cfg(windows)]
+fn apply_autostart(on: bool) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    // HKEY_CURRENT_USER，指针宽度用 isize 承载；0x80000001 在 64 位需符号扩展。
+    const HKEY_CURRENT_USER: isize = 0x80000001u32 as i32 as isize;
+    const KEY_SET_VALUE: u32 = 0x0002;
+    const REG_SZ: u32 = 1;
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegOpenKeyExW(h_key: isize, sub_key: *const u16, options: u32, access: u32, result: *mut isize) -> i32;
+        fn RegSetValueExW(h_key: isize, name: *const u16, reserved: u32, typ: u32, data: *const u8, len: u32) -> i32;
+        fn RegDeleteValueW(h_key: isize, name: *const u16) -> i32;
+        fn RegCloseKey(h_key: isize) -> i32;
+    }
+    let sub: Vec<u16> = OsStr::new("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
+        .encode_wide().chain(Some(0)).collect();
+    let entry: Vec<u16> = OsStr::new("TDLVV Lite").encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let mut hkey: isize = 0;
+        let rc = RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_SET_VALUE, &mut hkey);
+        if rc != 0 { return Err(format!("打开启动项失败（{}）", rc)); }
+        let result = if on {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cmd = format!("\"{}\"", exe.to_string_lossy());
+            let wide: Vec<u16> = OsStr::new(&cmd).encode_wide().chain(Some(0)).collect();
+            let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
+            RegSetValueExW(hkey, entry.as_ptr(), 0, REG_SZ, bytes.as_ptr(), bytes.len() as u32)
+        } else {
+            let rc = RegDeleteValueW(hkey, entry.as_ptr());
+            if rc == 2 { 0 } else { rc } // ERROR_FILE_NOT_FOUND 视为成功
+        };
+        RegCloseKey(hkey);
+        if result == 0 { Ok(()) } else { Err(format!("写入启动项失败（{}）", result)) }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_autostart(on: bool) -> Result<(), String> {
+    let home = std::env::var("HOME").map_err(|e| e.to_string())?;
+    let plist = PathBuf::from(home).join("Library/LaunchAgents/com.tdlvv.lite.plist");
+    if on {
+        if let Some(parent) = plist.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\"><dict>\n\
+<key>Label</key><string>com.tdlvv.lite</string>\n\
+<key>ProgramArguments</key><array><string>{}</string></array>\n\
+<key>RunAtLoad</key><true/>\n\
+</dict></plist>\n", exe.to_string_lossy());
+        fs::write(&plist, xml).map_err(|e| e.to_string())
+    } else if plist.exists() {
+        fs::remove_file(&plist).map_err(|e| e.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn apply_autostart(_on: bool) -> Result<(), String> { Ok(()) }
+
 #[tauri::command]
-fn set_autostart(app: AppHandle, state: State<'_, AppState>, on: bool) {
-    if let Ok(mut p) = state.prefs.lock() { p["autoStart"] = json!(on); }
-    let _ = save_prefs(&state);
-    push_state(&app, &state);
+fn set_autostart(app: AppHandle, state: State<'_, AppState>, on: bool) -> Value {
+    // 先写系统启动项，成功才更新偏好，避免勾选了却没真正生效。
+    match apply_autostart(on) {
+        Ok(()) => {
+            if let Ok(mut p) = state.prefs.lock() { p["autoStart"] = json!(on); }
+            let _ = save_prefs(&state);
+            push_state(&app, &state);
+            json!({ "ok": true })
+        }
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
 }
 
 // Windows 上数据文件就写在安装根目录；macOS 安装包只读，写在“.Application Support”。
@@ -1268,6 +1339,11 @@ pub fn run() {
     };
     let board = load_board(&data_path);
     let prefs = load_prefs(&data_path);
+    // 同步开机自启：旧版本只把开关写进偏好，没写系统启动项；升级后这里补写一次，
+    // 让用户勾选的状态与系统实际行为一致（不需要手动关一次再开）。
+    if prefs["autoStart"].as_bool().unwrap_or(false) {
+        let _ = apply_autostart(true);
+    }
 
     tauri::Builder::default()
         .manage(AppState { board: Mutex::new(board), prefs: Mutex::new(prefs), data_path, first_run })
